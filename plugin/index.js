@@ -57,6 +57,7 @@ const DOWNLOAD_DIR = join(STATE_DIR, 'downloads')
 const CACHE_FILE = join(STATE_DIR, 'cache.json')
 const CONFIG_FILE = join(STATE_DIR, 'config.json')
 const LAST_INSTALL_FILE = join(STATE_DIR, 'last-install.json')
+const DOWNLOAD_STATE_FILE = join(STATE_DIR, 'download.json')
 const LOG_FILE = join(STATE_DIR, 'install.log')
 const DOWNLOAD_LOG = join(STATE_DIR, 'download.log')
 /** 可选渠道：`latest` 跟随所有构建，`stable` 只接受正式版本号。 */
@@ -175,6 +176,23 @@ async function logDownload(text) {
 }
 
 /**
+ * 读文件最后一条非空行，用于把日志里的失败原因摆到界面上。
+ * @param {string} file - 路径。
+ * @returns {Promise<string>} 最后一行（最多 200 字）；读不到回空串。
+ */
+async function lastLogLine(file) {
+  try {
+    const text = await fsp.readFile(file, 'utf8')
+    const lines = text.split('\n').map(line => line.trim()).filter(line => line !== '')
+    if (lines.length === 0) return ''
+    const line = lines[lines.length - 1]
+    return line.length > 200 ? `${line.slice(0, 200)}…` : line
+  } catch {
+    return ''
+  }
+}
+
+/**
  * 文件当前字节数；不存在回 0。
  * @param {string} file - 路径。
  * @returns {Promise<number>} 字节数。
@@ -195,6 +213,74 @@ async function fileSizeOf(file) {
 function totalFromContentRange(header) {
   const match = /\/(\d+)\s*$/.exec(typeof header === 'string' ? header : '')
   return match === null ? null : Number(match[1])
+}
+
+/** 本进程里已经认领过的本地包路径；同一份文件不重复算哈希。 */
+let adoptAttempted = null
+
+/**
+ * 认领磁盘上已经下好的包。`download` 只在内存里，宿主重启后文件还在、状态
+ * 却回落成 idle，界面就会催着重下 290 MB。大小和远端 SHA 都对得上才认。
+ * @returns {Promise<void>}
+ */
+async function adoptExistingDownload() {
+  if (downloadTask !== null || download.phase !== 'idle' || check.version === null) return
+  const installed = readInstalledVersion()
+  if (installed !== null && compareVersions(check.version, installed) <= 0) return
+  const dest = join(DOWNLOAD_DIR, `${DMG_NAME.replace(/\.dmg$/, '')}-${check.version}.dmg`)
+  if (adoptAttempted === dest) return
+  const size = await fileSizeOf(dest)
+  if (size === 0) return
+  if (check.size !== null && check.size > 0 && size !== check.size) return
+  adoptAttempted = dest
+  download = { phase: 'verifying', version: check.version, percent: 100, receivedBytes: size, totalBytes: size, path: null, sha256: null, error: null }
+  try {
+    const expected = await fetchExpectedSha(check)
+    if (expected === null) {
+      // 拿不到远端哈希就不认领：不能让「已下载并校验」变成一句空话。
+      download = { phase: 'idle', version: null, percent: 0, receivedBytes: 0, totalBytes: 0, path: null, sha256: null, error: null }
+      await logDownload(`local package ${size}B not adopted: no remote sha`)
+      return
+    }
+    const actual = await sha256File(dest)
+    if (actual !== expected) {
+      await fsp.rm(dest, { force: true }).catch(() => {})
+      await logDownload(`discarded local package ${size}B: sha ${actual} != ${expected}`)
+      download = { phase: 'error', version: check.version, percent: 0, receivedBytes: 0, totalBytes: check.size ?? 0, path: null, sha256: null, error: '本地安装包校验不通过，已删除，请重新下载' }
+      return
+    }
+    download = { phase: 'ready', version: check.version, percent: 100, receivedBytes: size, totalBytes: size, path: dest, sha256: actual, error: null }
+    await writeJson(DOWNLOAD_STATE_FILE, download).catch(() => {})
+    await logDownload(`adopted local package ${size}B (${actual})`)
+  } catch (error) {
+    download = { phase: 'idle', version: null, percent: 0, receivedBytes: 0, totalBytes: 0, path: null, sha256: null, error: null }
+    await logDownload(`local package ${size}B not adopted: ${messageOf(error)}`)
+  }
+}
+
+/**
+ * 从 `download.json` 把上次下载完成的包认回来（宿主重启后）。只核对文件还在、
+ * 字节数没变，不重算 290 MB 的哈希；要完整校验时走 {@link adoptExistingDownload}。
+ * @param {any} saved - download.json 的内容。
+ * @returns {Promise<void>}
+ */
+async function restoreDownload(saved) {
+  if (saved === null || typeof saved !== 'object') return
+  if (saved.phase !== 'ready' || typeof saved.path !== 'string' || typeof saved.version !== 'string') return
+  const installed = readInstalledVersion()
+  if (installed !== null && compareVersions(saved.version, installed) <= 0) return
+  const size = await fileSizeOf(saved.path)
+  if (size === 0 || size !== saved.receivedBytes) return
+  download = {
+    phase: 'ready',
+    version: saved.version,
+    percent: 100,
+    receivedBytes: size,
+    totalBytes: size,
+    path: saved.path,
+    sha256: typeof saved.sha256 === 'string' ? saved.sha256 : null,
+    error: null,
+  }
 }
 
 /**
@@ -491,6 +577,7 @@ async function performCheck() {
       }
       check = { ...release, channel, checkedAt: new Date().toISOString(), error: null, checking: false }
       await writeJson(CACHE_FILE, check).catch(() => {})
+      await adoptExistingDownload().catch(() => {})
     } catch (error) {
       check = { ...check, channel, checkedAt: new Date().toISOString(), error: messageOf(error), checking: false }
     } finally {
@@ -618,6 +705,8 @@ async function startDownload(version) {
             /* 清理失败不影响本次下载 */
           }
           download = { phase: 'ready', version: state.version, percent: 100, receivedBytes: result.bytes, totalBytes: download.totalBytes, path: dest, sha256: actual, error: null }
+          // 落盘，宿主重启后还能认回这份包，不用重下 290 MB。
+          await writeJson(DOWNLOAD_STATE_FILE, download).catch(() => {})
           return
         }
         // 续传过的文件可能拼错，整份丢掉再下一轮（只给一次机会）。
@@ -708,7 +797,11 @@ async function scheduleInstall() {
     logFile: LOG_FILE,
   }), { mode: 0o755 })
   install = { phase: 'scheduled', version: download.version, startedAt: new Date().toISOString(), error: null }
-  const command = `nohup /bin/bash ${shellQuote(scriptFile)} >> ${shellQuote(LOG_FILE)} 2>&1 &`
+  // 不能用 nohup：`do shell script` 没有控制终端，macOS 的 nohup 直接以
+  // "can't detach from console: Inappropriate ioctl for device" 退出，脚本
+  // 一次都没跑起来。子 shell 加显式 fd 重定向就够：父进程退出后脚本被
+  // launchd 领养，应用被杀时也不会跟着走。
+  const command = `( /bin/bash ${shellQuote(scriptFile)} </dev/null >> ${shellQuote(LOG_FILE)} 2>&1 & )`
   const script = `do shell script "${appleScriptQuote(command)}" with administrator privileges`
   let child
   try {
@@ -725,6 +818,22 @@ async function scheduleInstall() {
     install = { phase: 'error', version: download.version, startedAt: null, error: stderr.trim() !== '' ? messageOf(stderr.trim()) : '管理员授权被取消' }
   })
   child.unref()
+  // 脚本要是没起来，应用就不会被退出，界面会永远停在「已请求管理员授权」。
+  // 30 秒后宿主还活着就说明这一步没成：把安装日志的尾巴摆到界面上，按钮也
+  // 恢复可用，不用去翻 ~/.dsh。
+  const watchdog = setTimeout(() => {
+    if (install.phase !== 'scheduled') return
+    lastLogLine(LOG_FILE).then((line) => {
+      if (install.phase !== 'scheduled') return
+      install = {
+        phase: 'error',
+        version: download.version,
+        startedAt: null,
+        error: line === '' ? '安装脚本没有启动，详见 install.log' : `安装脚本没有启动：${line}`,
+      }
+    }).catch(() => {})
+  }, 30_000)
+  watchdog.unref?.()
   return snapshot()
 }
 
@@ -785,8 +894,9 @@ function queryOf(req, name) {
  */
 export function apply(ctx) {
   // 渠道选择和上次检查结果都落盘，重启后先显示缓存，再按需刷新。
-  Promise.all([readJson(CONFIG_FILE), readJson(CACHE_FILE)]).then(([saved, cached]) => {
+  Promise.all([readJson(CONFIG_FILE), readJson(CACHE_FILE), readJson(DOWNLOAD_STATE_FILE)]).then(([saved, cached, savedDownload]) => {
     if (saved !== null && typeof saved.channel === 'string' && CHANNELS.has(saved.channel)) settings = { ...settings, channel: saved.channel }
+    void restoreDownload(savedDownload)
     if (cached === null) return
     const restored = { ...EMPTY_CHECK, ...cached }
     if (restored.channel !== settings.channel) return

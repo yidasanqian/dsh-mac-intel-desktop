@@ -13,6 +13,7 @@
  *   ELECTRON_RUN_AS_NODE=1 "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" \
  *     plugin/test/download.test.mjs        # same runtime the desktop Host uses
  */
+import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, writeFile, stat, rm as fsp_rm } from 'node:fs/promises'
@@ -21,7 +22,20 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const PLUGIN = fileURLToPath(new URL('../index.js', import.meta.url))
-const VERSION = '0.2.3-alpha.3'
+// 版本必须比 /Applications 里装的那份**新**，否则插件按「已是最新」直接 409，
+// 后面的下载路径一条都跑不到。装的那份会随更新往前走，这里跟着它取预发布后缀，
+// 免得每次发版都要改测试。
+const INSTALLED = (() => {
+  try {
+    return execFileSync('/usr/bin/plutil', [
+      '-extract', 'CFBundleShortVersionString', 'raw', '-o', '-',
+      '/Applications/DeepSeek Harness.app/Contents/Info.plist',
+    ], { encoding: 'utf8' }).trim()
+  } catch {
+    return ''
+  }
+})()
+const VERSION = INSTALLED === '' ? '0.2.3-alpha.3' : `${INSTALLED}-test.1`
 const BODY = randomBytes(3 * 1024 * 1024 + 12345)          // odd size on purpose
 const SHA = createHash('sha256').update(BODY).digest('hex')
 
@@ -211,6 +225,51 @@ console.log('\n── scenario 4 result (cancel) ──')
 console.log(`phase=${cancelled.download.phase} error=${cancelled.download.error}`)
 const cancelOk = cancelled.download.phase === 'error' && cancelled.download.error === '已取消下载'
 
+// ── scenario 5: restart with no state file — the package on disk is adopted ──
+// A fresh module instance has an empty in-memory download state, like the Host
+// after a restart; the file is there, so the check must claim it instead of
+// making the user fetch 290 MB again.
+await writeFile(join(home, 'dsh-mac-intel-update', 'downloads', `dsh-mac-intel-latest-${VERSION}.dmg`), BODY)
+await fsp_rm(join(home, 'dsh-mac-intel-update', 'download.json'), { force: true })
+const routes2 = new Map()
+const plugin2 = await import(`${pathToFileURL(PLUGIN).href}?fresh=5`)
+plugin2.apply({ effect: (f) => { const d = f(); return () => d?.() }, webServer: { register: (r) => { routes2.set(r.path, r.handler); return () => {} } } })
+async function call2(url, method = 'POST') {
+  const path = url.split('?')[0]
+  let body = ''
+  await routes2.get(path)(
+    { method, url, headers: { host: '127.0.0.1:64908' }, socket: { remoteAddress: '127.0.0.1' } },
+    { writeHead() {}, end(chunk) { body += chunk ?? '' } })
+  return JSON.parse(body)
+}
+const beforeCheck = await call2('/dsh-mac-intel-update/api/status', 'GET')
+const afterCheck = await call2('/dsh-mac-intel-update/api/check?refresh=1')
+console.log('\n── scenario 5 result (adopt after restart) ──')
+console.log(`phase before check=${beforeCheck.download.phase} after check=${afterCheck.download.phase} bytes=${afterCheck.download.receivedBytes} expect=${BODY.length}`)
+const adoptOk = beforeCheck.download.phase === 'idle'
+  && afterCheck.download.phase === 'ready'
+  && afterCheck.download.receivedBytes === BODY.length
+
+// ── scenario 6: a persisted ready state is restored without any check ──────
+await writeFile(join(home, 'dsh-mac-intel-update', 'download.json'), JSON.stringify({
+  phase: 'ready', version: VERSION, percent: 100, receivedBytes: BODY.length,
+  totalBytes: BODY.length,
+  path: join(home, 'dsh-mac-intel-update', 'downloads', `dsh-mac-intel-latest-${VERSION}.dmg`),
+  sha256: SHA, error: null,
+}))
+const routes3 = new Map()
+const plugin3 = await import(`${pathToFileURL(PLUGIN).href}?fresh=6`)
+plugin3.apply({ effect: (f) => { const d = f(); return () => d?.() }, webServer: { register: (r) => { routes3.set(r.path, r.handler); return () => {} } } })
+let body3 = ''
+await routes3.get('/dsh-mac-intel-update/api/status')({ method: 'GET', url: '/dsh-mac-intel-update/api/status', headers: { host: '127.0.0.1:64908' }, socket: { remoteAddress: '127.0.0.1' } }, { writeHead() {}, end(c) { body3 += c ?? '' } })
+await new Promise(r => setTimeout(r, 300))          // restore runs off the startup promise
+let body3b = ''
+await routes3.get('/dsh-mac-intel-update/api/status')({ method: 'GET', url: '/dsh-mac-intel-update/api/status', headers: { host: '127.0.0.1:64908' }, socket: { remoteAddress: '127.0.0.1' } }, { writeHead() {}, end(c) { body3b += c ?? '' } })
+const restored = JSON.parse(body3b)
+console.log('\n── scenario 6 result (restore persisted state) ──')
+console.log(`phase=${restored.download.phase} bytes=${restored.download.receivedBytes}`)
+const restoreOk = restored.download.phase === 'ready' && restored.download.receivedBytes === BODY.length
+
 server.close()
-console.log(`\nRESULT resume=${resumeOk ? 'PASS' : 'FAIL'} cause+kept=${failureOk ? 'PASS' : 'FAIL'} rangeStripped=${rangeStrippedOk ? 'PASS' : 'FAIL'} cancel=${cancelOk ? 'PASS' : 'FAIL'}`)
-process.exitCode = resumeOk && failureOk && rangeStrippedOk && cancelOk ? 0 : 1
+console.log(`\nRESULT resume=${resumeOk ? 'PASS' : 'FAIL'} cause+kept=${failureOk ? 'PASS' : 'FAIL'} rangeStripped=${rangeStrippedOk ? 'PASS' : 'FAIL'} cancel=${cancelOk ? 'PASS' : 'FAIL'} adopt=${adoptOk ? 'PASS' : 'FAIL'} restore=${restoreOk ? 'PASS' : 'FAIL'}`)
+process.exitCode = resumeOk && failureOk && rangeStrippedOk && cancelOk && adoptOk && restoreOk ? 0 : 1
