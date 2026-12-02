@@ -42,7 +42,7 @@ const RELEASE_VERSION_PREFIX = 'intel-v'
 const DMG_NAME = 'dsh-mac-intel-latest.dmg'
 const LATEST_BASE = `https://github.com/${REPO}/releases/latest/download`
 const API_RELEASES = `https://api.github.com/repos/${REPO}/releases?per_page=10`
-const UA = 'dsh-mac-intel-update/0.1.0'
+const UA = `dsh-mac-intel-update/${JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version}`
 
 const ROUTE_PREFIX = '/dsh-mac-intel-update/api'
 const ROUTE_STATUS = `${ROUTE_PREFIX}/status`

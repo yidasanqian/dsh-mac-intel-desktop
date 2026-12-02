@@ -1,6 +1,6 @@
 {
   "name": "dsh-mac-intel-update",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "DSH Mac Intel 桌面版的更新渠道与一键更新：设置 → 通用 里的一行，检查 Release、下载校验、经管理员授权替换并重启应用。",
