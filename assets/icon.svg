@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180">
+  <defs>
+    <linearGradient id="plate" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#5C7CFA"/>
+      <stop offset="1" stop-color="#7A46E8"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.20"/>
+      <stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="180" height="180" rx="40" fill="url(#plate)"/>
+  <rect width="180" height="180" rx="40" fill="url(#sheen)"/>
+
+  <!-- 循环箭头：圆周长 2πr=251.3，取 310° 实线 + 50° 缺口，缺口落在右上 -->
+  <circle cx="90" cy="94" r="40" fill="none" stroke="#FFFFFF" stroke-width="15"
+          stroke-linecap="round" stroke-dasharray="216.5 34.8"
+          transform="rotate(350 90 94)"/>
+  <path d="M125.6 68.4 101.3 70.5 115.3 46.3 Z" fill="#FFFFFF"/>
+</svg>
