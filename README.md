@@ -47,7 +47,7 @@ chmod +x /tmp/dsh-mac-intel-update.sh && /tmp/dsh-mac-intel-update.sh
 
 - 位置：[`plugin/`](plugin/)（DSH bundle，host + client 两半）
 - 安装：DSH → 插件 → 添加插件 → 选择仓库里的 `plugin` 目录。装好后 **设置 → 通用** 会出现「更新渠道 · Mac Intel」一行
-- 行为：默认跟随本仓库最新构建（含上游 `rc` / `alpha`），行内下拉可切到「仅正式版」跳过预发布（当前上游还没发正式版，选中会显示「正式版暂无发布」）；「检查更新」比对 app 的 `CFBundleShortVersionString`，有新版本时「下载更新」拉 dmg 并按 `SHA256SUMS.txt` 校验，「安装并重启」弹 macOS 管理员授权，退出应用、替换 `/Applications` 里的 bundle、清 quarantine、自动重启
+- 行为：默认跟随本仓库最新构建（含上游 `rc` / `alpha`），行内下拉可切到「仅正式版」跳过预发布（当前上游还没发正式版，选中会显示「正式版暂无发布」）；「检查更新」比对 app 的 `CFBundleShortVersionString`，有新版本时「下载更新」拉 dmg 并按 `SHA256SUMS.txt` 校验（断流自动续传重试，失败保留 `.part` 可接着下），「安装并重启」弹 macOS 管理员授权，退出应用、替换 `/Applications` 里的 bundle、清 quarantine、自动重启。下载失败时界面显示底层原因，并列出一个「手动下载」按钮直接打开 Release 页
 - 下载缓存和日志在 `~/.dsh/dsh-mac-intel-update/`，上次安装结果写在 `last-install.json`，重启后界面会显示回执
 - 它和下面的脚本读同一个 Release，装不装插件互不影响；插件只是图形化入口
 

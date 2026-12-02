@@ -46,6 +46,8 @@ window.__ModuleLoader__.load({
       'action.download': '下载更新',
       'action.install': '安装并重启',
       'action.retry': '重试下载',
+      'action.resume': '继续下载',
+      'action.manual': '手动下载',
       'hint.install': '会先退出应用，再替换 /Applications 里的 bundle。',
       'hint.size': '安装包约 {size}',
     }
@@ -77,6 +79,8 @@ window.__ModuleLoader__.load({
       'action.download': 'Download update',
       'action.install': 'Install and restart',
       'action.retry': 'Retry download',
+      'action.resume': 'Resume download',
+      'action.manual': 'Download manually',
       'hint.install': 'Quits the app, replaces the bundle in /Applications, then relaunches.',
       'hint.size': 'Install package about {size}',
     }
@@ -87,34 +91,39 @@ window.__ModuleLoader__.load({
 .dmiu-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;padding-right:48px}
 @media (max-width:767px){.dmiu-text{padding-right:16px}}
 .dmiu-title{font-size:14px;font-weight:400;line-height:22px;color:var(--dsw-alias-label-primary)}
-.dmiu-desc{font-size:12px;font-weight:400;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.dmiu-desc{font-size:12px;font-weight:400;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .dmiu-select{position:relative;flex:none}
-.dmiu-select-button{display:inline-flex;align-items:center;gap:12px;height:36px;padding:0 14px;border:none;border-radius:var(--dsw-radius-md,6px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;cursor:pointer;white-space:nowrap}
-.dmiu-select-button:hover:not(:disabled){background:var(--dsw-alias-bg-layer-1)}
+.dmiu-select-button{display:inline-flex;align-items:center;gap:12px;height:36px;padding:0 14px;border:none;border-radius:var(--dsw-radius-md,6px);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;cursor:pointer;white-space:nowrap}
+.dmiu-select-button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
 .dmiu-select-button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .dmiu-select-button:disabled{opacity:.55;cursor:default}
 .dmiu-chevron{width:12px;height:12px;flex:none}
-.dmiu-menu{position:fixed;z-index:80;min-width:176px;padding:4px;display:flex;flex-direction:column;gap:2px;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-overlay);box-shadow:0 10px 28px rgba(0,0,0,.24)}
+.dmiu-menu{position:fixed;z-index:80;min-width:176px;padding:4px;display:flex;flex-direction:column;gap:2px;border:0;border-radius:8px;background:var(--dsw-specific-menu,var(--dsw-alias-bg-overlay));box-shadow:var(--dsw-elevation-prominent,0 10px 28px rgba(0,0,0,.24))}
 .dmiu-menu-item{display:flex;align-items:center;justify-content:space-between;gap:16px;height:34px;padding:0 10px;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:18px;cursor:pointer;text-align:left;white-space:nowrap}
-.dmiu-menu-item:hover{background:var(--dsw-alias-bg-layer-2)}
+.dmiu-menu-item:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .dmiu-menu-item:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px}
 .dmiu-menu-item[aria-selected="true"]{color:var(--dsw-alias-brand-primary)}
 .dmiu-check{width:14px;height:14px;flex:none}
-.dmiu-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);min-height:18px}
+.dmiu-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);min-height:18px}
 .dmiu-dot{opacity:.45}
 .dmiu-state-ok{color:var(--dsw-alias-state-success-primary)}
 .dmiu-state-warn{color:var(--dsw-alias-state-warn-primary)}
 .dmiu-error{font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}
 .dmiu-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .dmiu-btn{height:28px;padding:0 12px;border-radius:var(--dsw-radius-md,6px);border:.5px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;white-space:nowrap}
-.dmiu-btn:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2)}
+.dmiu-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
 .dmiu-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .dmiu-btn:disabled{opacity:.5;cursor:default}
-.dmiu-btn-primary{border-color:transparent;background:var(--dsw-alias-brand-primary);color:#fff}
-.dmiu-btn-primary:hover:not(:disabled){background:var(--dsw-alias-brand-primary);filter:brightness(1.06)}
-.dmiu-progress{flex:1 1 160px;min-width:120px;height:4px;border-radius:2px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
+/* 同款按钮的链接版：失败时开系统浏览器去 Release 页手动下载。 */
+.dmiu-btn-link{display:inline-flex;align-items:center;text-decoration:none}
+/* The primary fill inverts with the theme (near-black in light, near-white in
+   dark), so its ink must come from the paired foreground token: a fixed white
+   label turns into white-on-white in the dark sheet. Hover pairs with it. */
+.dmiu-btn-primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
+.dmiu-btn-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}
+.dmiu-progress{flex:1 1 160px;min-width:120px;height:4px;border-radius:2px;background:var(--dsw-alias-interactive-bg-hover-solid,var(--dsw-alias-bg-layer-2));overflow:hidden}
 .dmiu-progress>span{display:block;height:100%;background:var(--dsw-alias-brand-primary);transition:width .25s ease}
-.dmiu-hint{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.dmiu-hint{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 `
 
     /** 本地兜底翻译：没有 locale 服务时也能读。 */
@@ -331,6 +340,9 @@ window.__ModuleLoader__.load({
       }
 
       let progress = null
+      // 失败原因通常很长（含 socket 错误、重试次数、已保留字节），单独占一行
+      // 用错误色显示，挤进版本行只会把分隔符顶到行尾。
+      let failure = ''
       if (downloading) {
         statusText = t('state.downloading', { percent: state.download.percent ?? 0 })
         progress = h('div', { key: 'progress', className: 'dmiu-progress', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': state.download.percent ?? 0 },
@@ -340,11 +352,11 @@ window.__ModuleLoader__.load({
       } else if (ready) {
         statusText = t('state.downloadReady', { version: latest })
       } else if (phase === 'error' && typeof state?.download?.error === 'string') {
-        statusText = t('state.downloadFailed', { message: state.download.error })
+        failure = t('state.downloadFailed', { message: state.download.error })
       } else if (scheduled) {
         statusText = t('state.installing')
       } else if (installPhase === 'error' && typeof state?.install?.error === 'string') {
-        statusText = t('state.installFailed', { message: state.install.error })
+        failure = t('state.installFailed', { message: state.install.error })
       }
 
       const last = state?.install?.last ?? null
@@ -369,7 +381,19 @@ window.__ModuleLoader__.load({
         actions.push(h('button', {
           key: 'download', type: 'button', className: 'dmiu-btn dmiu-btn-primary', disabled: !canDownload,
           onClick: () => { void run('download', () => startDownload(latest)) },
-        }, phase === 'error' ? t('action.retry') : t('action.download')))
+        }, phase === 'error'
+          ? (Number(state?.download?.receivedBytes) > 0 ? t('action.resume') : t('action.retry'))
+          : t('action.download')))
+      }
+      // 网络就是下不动时总得有条出路：开系统浏览器去 Release 页自己下。
+      if (phase === 'error') {
+        const page = state?.latest?.url ?? state?.repoUrl
+        if (typeof page === 'string' && page !== '') {
+          actions.push(h('a', {
+            key: 'manual', className: 'dmiu-btn dmiu-btn-link',
+            href: page, target: '_blank', rel: 'noreferrer noopener',
+          }, t('action.manual')))
+        }
       }
       if (downloading || verifying) {
         if (progress !== null) actions.push(progress)
@@ -414,6 +438,7 @@ window.__ModuleLoader__.load({
           })),
         meta.length > 0 ? h('div', { className: 'dmiu-meta' }, meta) : null,
         lastLine !== '' ? h('div', { className: 'dmiu-meta' }, h('span', { className: last.ok === true ? 'dmiu-state-ok' : 'dmiu-error' }, lastLine)) : null,
+        failure !== '' ? h('div', { className: 'dmiu-error', role: 'alert' }, failure) : null,
         error !== '' ? h('div', { className: 'dmiu-error', role: 'alert' }, error) : null,
         h('div', { className: 'dmiu-actions' }, actions),
         hint)

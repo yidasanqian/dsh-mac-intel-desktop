@@ -11,7 +11,9 @@
  *      `/Applications/DeepSeek Harness.app` 的 CFBundleShortVersionString 比对；
  *      API 不可用时退回 `releases/latest/download/version.txt`。
  *   2. 下载：流式写入 `~/.dsh/dsh-mac-intel-update/downloads/`，按
- *      SHA256SUMS.txt 校验（按哈希比对，不依赖文件名）。
+ *      SHA256SUMS.txt 校验（按哈希比对，不依赖文件名）。断流/超时/5xx 用
+ *      Range 从已落盘的字节续传重试，失败保留 `.part` 供下次继续；每次尝试
+ *      和失败原因都写进 `download.log`。
  *   3. 安装：生成一份 root 安装脚本，用 `osascript ... with administrator
  *      privileges` 弹系统授权后以 nohup 分离运行。脚本等应用退出、挂载 dmg、
  *      替换 bundle、清 quarantine、以原用户身份重启应用，并把结果写进
@@ -56,8 +58,15 @@ const CACHE_FILE = join(STATE_DIR, 'cache.json')
 const CONFIG_FILE = join(STATE_DIR, 'config.json')
 const LAST_INSTALL_FILE = join(STATE_DIR, 'last-install.json')
 const LOG_FILE = join(STATE_DIR, 'install.log')
+const DOWNLOAD_LOG = join(STATE_DIR, 'download.log')
 /** 可选渠道：`latest` 跟随所有构建，`stable` 只接受正式版本号。 */
 const CHANNELS = new Set(['latest', 'stable'])
+/** 一次下载最多尝试几次；每次都从已落盘的字节继续，不会从头再来。 */
+const DOWNLOAD_ATTEMPTS = 6
+/** 相邻两次尝试的退避基数，第 n 次等 n 倍。 */
+const DOWNLOAD_RETRY_BASE_MS = 1_500
+/** 连续这么久没收任何字节就掐掉本次尝试，转入下一次重试。 */
+const DOWNLOAD_IDLE_TIMEOUT_MS = 60_000
 
 /** 检查结果缓存；`checking` 只在内存里，不落盘。 */
 const EMPTY_CHECK = {
@@ -132,10 +141,172 @@ class RouteError extends Error {
   }
 }
 
-/** 把错误整理成一句能给用户看的话。 */
+/**
+ * 把错误连同 cause 链压成一句：`terminated / UND_ERR_SOCKET: other side closed`。
+ * undici 的断流、DNS、代理失败都只把真正的原因写在 `cause` 里，只取
+ * `error.message` 会让界面只剩下一个光秃秃的单词。
+ * @param {unknown} error - 捕获到的错误。
+ * @returns {string} 给用户看的一句话，最长 300 字。
+ */
 function messageOf(error) {
   if (error === null || error === undefined) return '未知错误'
-  const text = error instanceof Error ? error.message : String(error)
+  if (!(error instanceof Error)) return String(error).slice(0, 300)
+  const seen = new Set()
+  const parts = []
+  for (let node = error; node !== null && node !== undefined && parts.length < 4; node = node.cause) {
+    if (typeof node !== 'object' || seen.has(node)) break
+    seen.add(node)
+    const code = typeof node.code === 'string' ? `${node.code}: ` : ''
+    const text = `${code}${typeof node.message === 'string' ? node.message : ''}`.trim()
+    if (text !== '' && !parts.includes(text)) parts.push(text)
+  }
+  const text = parts.length > 0 ? parts.join(' / ') : String(error)
+  return text.length > 300 ? `${text.slice(0, 300)}…` : text
+}
+
+/** 追加一行下载日志；写失败不影响下载本身。 */
+async function logDownload(text) {
+  try {
+    await fsp.mkdir(STATE_DIR, { recursive: true })
+    await fsp.appendFile(DOWNLOAD_LOG, `${new Date().toISOString()} ${text}\n`, 'utf8')
+  } catch {
+    /* 日志失败不影响下载 */
+  }
+}
+
+/**
+ * 文件当前字节数；不存在回 0。
+ * @param {string} file - 路径。
+ * @returns {Promise<number>} 字节数。
+ */
+async function fileSizeOf(file) {
+  try {
+    return (await fsp.stat(file)).size
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * 从 `bytes 100-199/200` 里取总长度。
+ * @param {string | null} header - content-range。
+ * @returns {number | null} 总字节数。
+ */
+function totalFromContentRange(header) {
+  const match = /\/(\d+)\s*$/.exec(typeof header === 'string' ? header : '')
+  return match === null ? null : Number(match[1])
+}
+
+/**
+ * 一次传输。从 `offset` 续传；服务器不认 Range（回 200）时改成整段重写。
+ * @param {{ url: string, file: string, offset: number, sizeHint: number | null, signal: AbortSignal, onProgress: (received: number, total: number | null) => void }} input - 传输参数。
+ * @returns {Promise<number>} 落盘后的文件总字节数。
+ */
+async function transferOnce({ url, file, offset, sizeHint, signal, onProgress }) {
+  const idle = new AbortController()
+  const idleReason = `空闲超过 ${Math.round(DOWNLOAD_IDLE_TIMEOUT_MS / 1000)} 秒`
+  let timer = setTimeout(() => idle.abort(new Error(idleReason)), DOWNLOAD_IDLE_TIMEOUT_MS)
+  const keepAlive = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => idle.abort(new Error(idleReason)), DOWNLOAD_IDLE_TIMEOUT_MS)
+  }
+  try {
+    const headers = { 'user-agent': UA, accept: 'application/octet-stream' }
+    if (offset > 0) headers.range = `bytes=${offset}-`
+    const response = await fetch(url, { headers, signal: AbortSignal.any([signal, idle.signal]) })
+    // 416：要的起点已经在文件尾，说明上次其实下完了。
+    if (response.status === 416) return offset
+    if (!response.ok) {
+      const error = new Error(`HTTP ${response.status}`)
+      error.status = response.status
+      throw error
+    }
+    if (response.body === null) throw new Error('响应没有 body')
+    const partial = response.status === 206
+    const append = partial && offset > 0
+    const total = partial
+      ? (totalFromContentRange(response.headers.get('content-range')) ?? sizeHint ?? null)
+      : (Number(response.headers.get('content-length')) || sizeHint || null)
+    let received = append ? offset : 0
+    onProgress(received, total)
+    const handle = await fsp.open(file, append ? 'a' : 'w')
+    try {
+      for await (const chunk of response.body) {
+        let written = 0
+        while (written < chunk.length) {
+          const { bytesWritten } = await handle.write(chunk, written, chunk.length - written)
+          written += bytesWritten
+          received += bytesWritten
+        }
+        keepAlive()
+        onProgress(received, total)
+      }
+    } finally {
+      await handle.close()
+    }
+    return received
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * 断点续传 + 重试：每次尝试都从已落盘的字节继续，断流/超时/5xx 重试，
+ * 4xx（404、403 之类）不重试。
+ * @param {{ url: string, file: string, sizeHint: number | null, signal: AbortSignal }} input - 下载参数。
+ * @returns {Promise<{ bytes: number, attempts: number }>} 落盘字节数与尝试次数。
+ */
+async function downloadWithRetry({ url, file, sizeHint, signal }) {
+  let lastError = null
+  let attempts = 0
+  for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
+    attempts = attempt
+    if (signal.aborted) throw signal.reason ?? new Error('已取消下载')
+    const offset = await fileSizeOf(file)
+    if (sizeHint !== null && sizeHint > 0 && offset >= sizeHint) return { bytes: offset, attempts }
+    try {
+      await logDownload(`attempt ${attempt}: from ${offset}B${sizeHint === null ? '' : ` of ${sizeHint}B`}`)
+      const bytes = await transferOnce({
+        url,
+        file,
+        offset,
+        sizeHint,
+        signal,
+        onProgress: (received, total) => {
+          download.receivedBytes = received
+          download.totalBytes = total ?? sizeHint ?? 0
+          download.percent = total !== null && total > 0 ? Math.min(99, Math.floor((received / total) * 100)) : 0
+        },
+      })
+      return { bytes, attempts }
+    } catch (error) {
+      lastError = error
+      if (signal.aborted) throw signal.reason ?? error
+      const status = typeof error?.status === 'number' ? error.status : null
+      await logDownload(`attempt ${attempt} failed: ${messageOf(error)}`)
+      if (status !== null && status !== 408 && status !== 429 && status < 500) break
+      if (attempt < DOWNLOAD_ATTEMPTS) {
+        await new Promise(resolve => setTimeout(resolve, DOWNLOAD_RETRY_BASE_MS * attempt))
+      }
+    }
+  }
+  const error = lastError ?? new Error('下载失败')
+  error.attempts = attempts
+  throw error
+}
+
+/**
+ * 失败文案：原因 + 试了几次 + 还留着多少（重试可续传）。
+ * @param {unknown} error - 失败原因。
+ * @param {number} kept - 已保留的字节数。
+ * @param {number} attempts - 尝试次数。
+ * @returns {string} 一句话。
+ */
+function describeDownloadFailure(error, kept, attempts) {
+  const parts = [messageOf(error)]
+  if (attempts > 0) parts.push(`已试 ${attempts} 次`)
+  if (kept > 0) parts.push(`已保留 ${(kept / (1024 * 1024)).toFixed(1)} MB，重试可续传`)
+  const text = parts.join('；')
   return text.length > 300 ? `${text.slice(0, 300)}…` : text
 }
 
@@ -412,60 +583,65 @@ async function startDownload(version) {
   const installed = readInstalledVersion()
   if (installed !== null && compareVersions(check.version, installed) <= 0) throw new RouteError(409, '当前已是最新版本')
   const state = check
-  download = { phase: 'downloading', version: state.version, percent: 0, receivedBytes: 0, totalBytes: state.size ?? 0, path: null, sha256: null, error: null }
+  const dest = join(DOWNLOAD_DIR, `${DMG_NAME.replace(/\.dmg$/, '')}-${state.version}.dmg`)
+  const tmp = `${dest}.part`
+  // 上次没下完的部分直接接着用：界面一打开就显示已有进度。
+  const already = await fileSizeOf(tmp)
+  download = { phase: 'downloading', version: state.version, percent: 0, receivedBytes: already, totalBytes: state.size ?? 0, path: null, sha256: null, error: null }
   const controller = new AbortController()
   downloadAbort = controller
   downloadTask = (async () => {
-    const dest = join(DOWNLOAD_DIR, `${DMG_NAME.replace(/\.dmg$/, '')}-${state.version}.dmg`)
-    const tmp = `${dest}.part`
+    let attempts = 0
     try {
       await fsp.mkdir(DOWNLOAD_DIR, { recursive: true })
-      const response = await fetch(state.assetUrl, {
-        headers: { 'user-agent': UA, accept: 'application/octet-stream' },
-        signal: controller.signal,
-      })
-      if (!response.ok || response.body === null) throw new Error(`下载失败：HTTP ${response.status}`)
-      const total = Number(response.headers.get('content-length')) || state.size || 0
-      download.totalBytes = total
-      const handle = await fsp.open(tmp, 'w')
-      try {
-        let received = 0
-        for await (const chunk of response.body) {
-          await handle.write(chunk)
-          received += chunk.length
-          download.receivedBytes = received
-          download.percent = total > 0 ? Math.min(99, Math.floor((received / total) * 100)) : 0
+      await logDownload(`start ${state.version} from ${already}B (${state.assetUrl})`)
+      let expected = null
+      // 一轮 = 传输（内部含重试）+ 校验；校验不过就丢掉重下一轮，最多两轮。
+      for (let round = 1; round <= 2; round += 1) {
+        const result = await downloadWithRetry({ url: state.assetUrl, file: tmp, sizeHint: state.size, signal: controller.signal })
+        attempts += result.attempts
+        download.phase = 'verifying'
+        download.receivedBytes = result.bytes
+        expected = await fetchExpectedSha(state)
+        if (expected === null) throw new Error('远端没有可用的 SHA256SUMS.txt')
+        const actual = await sha256File(tmp)
+        if (actual === expected) {
+          await fsp.rename(tmp, dest)
+          await logDownload(`verified ${actual} after ${attempts} attempt(s)`)
+          // 只保留这一版安装包，历史下载和断点残留一起清掉。
+          try {
+            const entries = await fsp.readdir(DOWNLOAD_DIR)
+            await Promise.all(entries
+              .filter(name => (name.endsWith('.dmg') || name.endsWith('.part')) && join(DOWNLOAD_DIR, name) !== dest)
+              .map(name => fsp.rm(join(DOWNLOAD_DIR, name), { force: true }).catch(() => {})))
+          } catch {
+            /* 清理失败不影响本次下载 */
+          }
+          download = { phase: 'ready', version: state.version, percent: 100, receivedBytes: result.bytes, totalBytes: download.totalBytes, path: dest, sha256: actual, error: null }
+          return
         }
-      } finally {
-        await handle.close()
+        // 续传过的文件可能拼错，整份丢掉再下一轮（只给一次机会）。
+        await logDownload(`sha mismatch (round ${round}): got ${actual}`)
+        await fsp.rm(tmp, { force: true }).catch(() => {})
+        if (round === 2) break
+        download = { ...download, phase: 'downloading', percent: 0, receivedBytes: 0, totalBytes: state.size ?? 0 }
       }
-      download.phase = 'verifying'
-      const expected = await fetchExpectedSha(state)
-      if (expected === null) throw new Error('远端没有可用的 SHA256SUMS.txt')
-      const actual = await sha256File(tmp)
-      if (actual !== expected) throw new Error('SHA256 校验不通过，已中止')
-      await fsp.rename(tmp, dest)
-      // 只保留这一版安装包，历史下载和断点残留一起清掉。
-      try {
-        const entries = await fsp.readdir(DOWNLOAD_DIR)
-        await Promise.all(entries
-          .filter(name => (name.endsWith('.dmg') || name.endsWith('.part')) && join(DOWNLOAD_DIR, name) !== dest)
-          .map(name => fsp.rm(join(DOWNLOAD_DIR, name), { force: true }).catch(() => {})))
-      } catch {
-        /* 清理失败不影响本次下载 */
-      }
-      download = { phase: 'ready', version: state.version, percent: 100, receivedBytes: download.receivedBytes, totalBytes: download.totalBytes, path: dest, sha256: actual, error: null }
+      throw new Error('SHA256 校验不通过，已删除残缺的安装包')
     } catch (error) {
-      await fsp.rm(tmp, { force: true }).catch(() => {})
+      // 失败的 .part 留着：下次「重试下载」从断点继续，不重新拉几百 MB。
+      const kept = await fileSizeOf(tmp)
+      const aborted = controller.signal.aborted
+      const tried = typeof error?.attempts === 'number' ? error.attempts : attempts
+      await logDownload(`stopped: ${aborted ? 'download aborted' : messageOf(error)} (kept ${kept}B)`)
       download = {
         phase: 'error',
         version: state.version,
         percent: 0,
-        receivedBytes: 0,
-        totalBytes: state.size ?? 0,
+        receivedBytes: kept,
+        totalBytes: download.totalBytes ?? state.size ?? 0,
         path: null,
         sha256: null,
-        error: error?.name === 'AbortError' ? '已取消下载' : messageOf(error),
+        error: aborted ? '已取消下载' : describeDownloadFailure(error, kept, tried),
       }
     } finally {
       downloadAbort = null
