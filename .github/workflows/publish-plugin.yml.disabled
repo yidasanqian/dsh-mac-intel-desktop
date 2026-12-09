@@ -1,0 +1,106 @@
+name: Publish plugin to npm
+
+# ⚠️ 当前已禁用（文件名以 .disabled 结尾，GitHub 不会加载）。
+#
+# 禁用原因：npm 账号 yidasanqian 被临时安全冻结，首次发布返回
+#   403 Your account has been temporarily suspended due to a recent
+#   security-sensitive action.
+# 解除前这个 workflow 每次都会失败。版本号的 bump 与回写不依赖它，由
+# release-plugin.yml 负责，所以插件的 GitHub 侧自动更新链路照常工作。
+#
+# 重新启用的条件（三件事都完成后）：
+#   1. 账号解冻，本地发出版本 0.2.1：
+#        cd plugin
+#        npm publish --registry=https://registry.npmjs.org --access public
+#      账号开了 2FA 时 CLI 会走 web 授权；passkey 不能跨设备，也可以在
+#      npmjs.com/settings/~/tokens 建一个 Automation 类型的 Classic Token。
+#   2. 在包设置页绑定 Trusted Publisher：
+#        https://www.npmjs.com/package/dsh-mac-intel-update/settings
+#        Organization or user: yidasanqian
+#        Repository:           dsh-mac-intel-desktop
+#        Workflow filename:    publish-plugin.yml
+#        必须勾选 "Allow npm publish"（默认只有 stage publish）
+#      npm 会对未验证的配置在 48 小时后作废，所以绑定后尽快跑一次。
+#   3. 把本文件改回 .yml 并提交。
+#
+# 启用后的行为：plugin/ 有改动时，用 release-plugin.yml 已经 bump 过的版本号
+# 发布到 npm。两个 workflow 并行存在并不冲突——这里只负责发，不 bump。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'plugin/**'
+      - '.github/workflows/publish-plugin.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # Trusted Publishing 的换票凭据要用 id-token。
+  id-token: write
+
+# 与 release-plugin.yml 用不同的组：那个在 bump 并推送，这个只读仓库内容。
+concurrency:
+  group: publish-plugin
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 检出
+        uses: actions/checkout@v5
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: 升级 npm
+        # Trusted Publishing 需要 npm ≥ 11.5.1，而 Node 22 自带的是 npm 10。
+        run: |
+          set -euo pipefail
+          npm install -g npm@^11.5.1
+          npm --version
+
+      - name: 读取版本号
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./plugin/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "准备发布 $version"
+
+      - name: 检查是否已发布
+        id: probe
+        run: |
+          set -euo pipefail
+          version="${{ steps.version.outputs.version }}"
+          # 显式指向官方源：npm view 默认读用户的 registry 配置，国内镜像
+          # （registry.npmmirror.com）同步有延迟，可能把刚发过的版本报成不存在。
+          if npm view "dsh-mac-intel-update@${version}" version \
+               --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "dsh-mac-intel-update@${version} 已存在，跳过"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "dsh-mac-intel-update@${version} 不存在，开始发布"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 跑测试
+        if: steps.probe.outputs.exists == 'false'
+        run: |
+          set -euo pipefail
+          node plugin/test/download.test.mjs
+          node plugin/test/version.test.mjs
+
+      - name: 发布到 npm
+        if: steps.probe.outputs.exists == 'false'
+        # 没有 NODE_AUTH_TOKEN：setup-node 的 registry-url 让 npm 去读 OIDC
+        # 换来的短期凭据。provenance 在 OIDC 下自动生成，不需要额外配置。
+        run: |
+          set -euo pipefail
+          npm publish ./plugin --access public --provenance \
+            --registry=https://registry.npmjs.org
+          echo "已发布 dsh-mac-intel-update@${{ steps.version.outputs.version }}"
