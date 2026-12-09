@@ -24,12 +24,12 @@ An unsigned build has no Electron update feed. Three entry points read the same 
 **Plugin (recommended, graphical).** It is listed on [dsh-market](https://github.com/dsh-market/dsh-market), which DSH does not ship with, so install the market first:
 
 1. Without the market: DSH → Plugins → Add plugin, enter `dshmarket`, install and enable it
-2. Plugin market → Discover, search `dsh-mac-intel-desktop`, install the entry
+2. Plugin market → Discover, search `dsh-mac-intel-update`, install it
 3. A row named **Update channel · Mac Intel** then appears under **Settings → General**
 
 Check, download, verify and install all happen in that row; installing asks for macOS administrator approval and the plugin does not bypass the system prompt. Downloads and logs live in `~/.dsh/dsh-mac-intel-update/`.
 
-No market? Enter `github:yidasanqian/dsh-mac-intel-desktop#path:/plugin` in DSH → Plugins → Add plugin, or pick the local [`plugin/`](plugin/) directory.
+No market? Enter `dsh-mac-intel-update` (the npm package name) in DSH → Plugins → Add plugin, or `github:yidasanqian/dsh-mac-intel-desktop#path:/plugin` for unreleased code, or pick the local [`plugin/`](plugin/) directory.
 
 **Script.** Reads `version.txt` from the latest release, compares it with the app's `CFBundleShortVersionString`, and on mismatch downloads, verifies SHA256, mounts, quits the app, swaps the bundle and clears quarantine:
 

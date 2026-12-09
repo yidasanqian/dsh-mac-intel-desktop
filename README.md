@@ -24,12 +24,12 @@ sudo xattr -dr com.apple.quarantine "/Applications/DeepSeek Harness.app"
 **插件（推荐，图形化）。** 本插件收录在 [dsh-market](https://github.com/dsh-market/dsh-market)，DSH 不自带市场，先装它再装插件：
 
 1. 没有市场：DSH → 插件 → 添加插件，输入 `dshmarket` 安装并启用
-2. 插件市场 → 发现，搜 `dsh-mac-intel-desktop`，安装条目
+2. 插件市场 → 发现，搜 `dsh-mac-intel-update`，安装
 3. 装好后 **设置 → 通用** 多出「更新渠道 · Mac Intel」一行
 
 检查、下载校验、安装都在这一行里完成；安装要 macOS 管理员授权，插件不会绕过系统弹窗。下载缓存和日志在 `~/.dsh/dsh-mac-intel-update/`。
 
-不走市场也行：DSH → 插件 → 添加插件 里输入 `github:yidasanqian/dsh-mac-intel-desktop#path:/plugin`，或选本地 [`plugin/`](plugin/) 目录。
+不走市场也行：DSH → 插件 → 添加插件 里输入 `dsh-mac-intel-update`（npm 包名），或用未发布的代码 `github:yidasanqian/dsh-mac-intel-desktop#path:/plugin`，或选本地 [`plugin/`](plugin/) 目录。
 
 **脚本。** 读最新 Release 的 `version.txt`，和 app 的 `CFBundleShortVersionString` 比对，有差异就下载、校验 SHA256、挂载、退出 app、替换 bundle、清 quarantine：
 
