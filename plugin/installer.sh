@@ -75,17 +75,48 @@ fi
 # 重启必须降权到原用户再做。`launchctl asuser` 只是切到该用户的 bootstrap
 # 命名空间，进程仍然是 root；root 拿不到 WindowServer 连接，Electron 起来就退，
 # 表现为「进程闪一下、没有崩溃报告、用户目录一个字都没写」。
+#
+# launchctl 在 macOS 上是 /bin/launchctl，不是 /usr/bin/launchctl。这里以前
+# 写死 /usr/bin/launchctl，root shell 里直接 "No such file or directory"，再被
+# `|| true` 吞掉，于是每次都是「更新成功但应用没起来」，日志里只剩
+# relaunched: 0。现在按可用性挑路径，并且把失败原因写进回执。
+LAUNCHCTL=/bin/launchctl
+[ -x "$LAUNCHCTL" ] || LAUNCHCTL=/usr/bin/launchctl
+[ -x "$LAUNCHCTL" ] || LAUNCHCTL=launchctl
+
 echo "relaunch as uid $OWNER_UID"
-/usr/bin/launchctl asuser "$OWNER_UID" \
-  /usr/bin/sudo -u "#$OWNER_UID" -H /usr/bin/open -a "$APP" >>"$LOG" 2>&1 || true
+RELAUNCH_ERR=""
+relaunch() {
+  if [ "$(/usr/bin/id -u)" -eq 0 ]; then
+    # 首选：进用户 bootstrap 命名空间，再降权到用户，open 才拿得到 GUI 会话。
+    "$LAUNCHCTL" asuser "$OWNER_UID" \
+      /usr/bin/sudo -u "#$OWNER_UID" -H /usr/bin/open -a "$APP" >>"$LOG" 2>&1 && return 0
+    echo "launchctl asuser failed, retry without it"
+    # 兜底：do shell script 的 root shell 本身就在用户会话里，直接降权也够。
+    /usr/bin/sudo -u "#$OWNER_UID" -H /usr/bin/open -a "$APP" >>"$LOG" 2>&1 && return 0
+    return 1
+  fi
+  # 非 root 直接跑（手工执行脚本）时不需要降权。
+  /usr/bin/open -a "$APP" >>"$LOG" 2>&1
+}
+
+relaunch || RELAUNCH_ERR="open 调用失败，详见 install.log"
 
 # 等它真起来。以前这里直接报「已更新」，重启失败用户从日志里也看不出来。
+# Electron 冷启动在 Intel 上可能要十几秒，给到 30 秒；中途还没进程就再启一次，
+# 避免一次竞态就判死。重试用同一个 relaunch，不要用 root 直接 open。
 i=0
 RUNNING=0
-while [ "$i" -lt 20 ]; do
+RETRIED=0
+while [ "$i" -lt 60 ]; do
   if /usr/bin/pgrep -f "$APP/Contents/MacOS" >/dev/null 2>&1; then
     RUNNING=1
     break
+  fi
+  if [ "$i" -eq 20 ] && [ "$RETRIED" -eq 0 ]; then
+    RETRIED=1
+    echo "not up after 10s, retry relaunch"
+    relaunch || true
   fi
   /bin/sleep 0.5
   i=$((i + 1))
@@ -94,6 +125,8 @@ echo "relaunched: $RUNNING"
 
 if [ "$RUNNING" -eq 1 ]; then
   finish true "已更新到 $NEW"
+elif [ -n "$RELAUNCH_ERR" ]; then
+  finish false "已更新到 $NEW，但自动重启失败（$RELAUNCH_ERR）"
 else
   finish false "已更新到 $NEW，但自动重启失败，请手动打开应用"
 fi
