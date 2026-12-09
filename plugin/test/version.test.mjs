@@ -1,7 +1,7 @@
 /**
  * 发布版本号的计算规则。
  *
- * 这是 publish-plugin.yml 里那段内联 shell 的等长实现：workflow 改规则时
+ * 这是 release-plugin.yml 里那段内联 shell 的等长实现：workflow 改规则时
  * 这里必须一起改，否则测试给了假的安全感。测的是「下一次发布用哪个版本号」，
  * 不是 npm 的 semver 全语义——所以只覆盖仓库里实际会出现的那几种输入。
  *
