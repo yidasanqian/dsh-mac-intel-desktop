@@ -23,10 +23,12 @@ DSH 桌面版插件，给 [dsh-mac-intel-desktop](https://github.com/yidasanqian
 本插件收录在 [dsh-market](https://github.com/dsh-market/dsh-market)（DSH 不自带插件市场）：
 
 1. 没有市场的话，先在 DSH → 插件 → 添加插件 里输入 `dshmarket` 安装并启用
-2. 插件市场 → 发现 → 搜索 `dsh-mac-intel-desktop` → 安装条目 `dsh-mac-intel-desktop#plugin`
+2. 插件市场 → 发现 → 搜索 `dsh-mac-intel-update` → 安装
 3. 装好后打开 **设置 → 通用**
 
-不走市场也行：DSH → 插件 → 添加插件 里输入 `github:yidasanqian/dsh-mac-intel-desktop#path:/plugin`；自己改了代码想试本地版本，就选本目录。
+不走市场也行：DSH → 插件 → 添加插件 里输入 `dsh-mac-intel-update`（npm 包名）；想用未发布的代码，就输入 `github:yidasanqian/dsh-mac-intel-desktop#path:/plugin` 或直接选本目录。
+
+插件的发布版在 npm 上，由 [`.github/workflows/publish-plugin.yml`](../.github/workflows/publish-plugin.yml) 在 `plugin/` 有改动时自动发版（patch 位自增，预发布后缀丢弃）。这条版本线和桌面版 Release 的 `intel-v*` 无关——插件更新不代表 DSH 本体有更新。
 
 只支持 **macOS Intel（darwin x64）**：`package.json` 里声明了 `os: ["darwin"]`、`cpu: ["x64"]`，host 半还会在运行时不匹配时把状态标成「仅 macOS Intel 桌面版可用」，不会执行任何写 `/Applications` 的操作。
 
