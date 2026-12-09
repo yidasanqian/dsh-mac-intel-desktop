@@ -26,11 +26,9 @@ DSH 桌面版插件，给 [dsh-mac-intel-desktop](https://github.com/yidasanqian
 2. 插件市场 → 发现 → 搜索 `dsh-mac-intel-update` → 安装
 3. 装好后打开 **设置 → 通用**
 
-不走市场也行：DSH → 插件 → 添加插件 里输入 `dsh-mac-intel-update`（npm 包名）；想用未发布的代码，就输入 `github:yidasanqian/dsh-mac-intel-desktop#path:/plugin` 或直接选本目录。
+不走市场也行：DSH → 插件 → 添加插件 里输入 `github:yidasanqian/dsh-mac-intel-desktop#path:/plugin`；自己改了代码想试本地版本，就选本目录。
 
-版本号由 [`.github/workflows/release-plugin.yml`](../.github/workflows/release-plugin.yml) 维护：`plugin/` 有改动就自动 bump patch 位（预发布后缀丢弃）并推回 `main`。插件市场读仓库 HEAD 上的这份 `package.json` 比对已装版本，所以版本一涨，「已安装」页就会出现「有新版本」，点一下即可更新——这条链路不依赖 npm。这条版本线和桌面版 Release 的 `intel-v*` 无关：插件更新不代表 DSH 本体有更新。
-
-npm 上另有一个同名的包 `dsh-mac-intel-update`，由 [`publish-plugin.yml.disabled`](../.github/workflows/publish-plugin.yml.disabled) 在未来发布，用于让市场显示版本号和下载量；该 workflow 当前处于禁用状态，原因见文件头注释。
+版本号由 [`.github/workflows/release-plugin.yml`](../.github/workflows/release-plugin.yml) 维护：`plugin/` 有改动就自动 bump patch 位（预发布后缀丢弃）并推回 `main`。插件市场读仓库 HEAD 上的这份 `package.json` 比对已装版本，所以版本一涨，「已安装」页就会出现「有新版本」，点一下即可更新。这条版本线和桌面版 Release 的 `intel-v*` 无关：插件更新不代表 DSH 本体有更新。
 
 只支持 **macOS Intel（darwin x64）**：`package.json` 里声明了 `os: ["darwin"]`、`cpu: ["x64"]`，host 半还会在运行时不匹配时把状态标成「仅 macOS Intel 桌面版可用」，不会执行任何写 `/Applications` 的操作。
 
