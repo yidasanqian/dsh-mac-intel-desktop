@@ -20,7 +20,13 @@ DSH 桌面版插件，给 [dsh-mac-intel-desktop](https://github.com/yidasanqian
 
 ## 安装
 
-DSH → 插件 → 添加插件 → 选择本目录。装好后打开 **设置 → 通用**。
+本插件收录在 [dsh-market](https://github.com/dsh-market/dsh-market)（DSH 不自带插件市场）：
+
+1. 没有市场的话，先在 DSH → 插件 → 添加插件 里输入 `dshmarket` 安装并启用
+2. 插件市场 → 发现 → 搜索 `dsh-mac-intel-desktop` → 安装条目 `dsh-mac-intel-desktop#plugin`
+3. 装好后打开 **设置 → 通用**
+
+不走市场也行：DSH → 插件 → 添加插件 里输入 `github:yidasanqian/dsh-mac-intel-desktop#path:/plugin`；自己改了代码想试本地版本，就选本目录。
 
 只支持 **macOS Intel（darwin x64）**：`package.json` 里声明了 `os: ["darwin"]`、`cpu: ["x64"]`，host 半还会在运行时不匹配时把状态标成「仅 macOS Intel 桌面版可用」，不会执行任何写 `/Applications` 的操作。
 
