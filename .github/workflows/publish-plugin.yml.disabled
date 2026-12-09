@@ -46,13 +46,14 @@ concurrency:
 
 jobs:
   publish:
-    runs-on: ubuntu-24.04
+    # 同 release-plugin.yml：这套测试只对 macOS Intel 成立。
+    runs-on: macos-15-intel
     steps:
       - name: 检出
         uses: actions/checkout@v5
 
       - name: 安装 Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org

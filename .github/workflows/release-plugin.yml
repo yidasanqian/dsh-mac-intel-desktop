@@ -33,7 +33,11 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ubuntu-24.04
+    # 插件只支持 macOS Intel（package.json 里 os/cpu 就是这么声明的，host 半
+    # 在别的平台上直接 409）。测试走的是真实的 /download、/install 路由，
+    # 放到 Linux 上只会得到「平台不对」的 409，既证明不了什么又让 CI 变红。
+    # 跟 build.yml 用同一个 runner 型号。
+    runs-on: macos-15-intel
     steps:
       - name: 检出
         uses: actions/checkout@v5
@@ -43,7 +47,7 @@ jobs:
           token: ${{ github.token }}
 
       - name: 安装 Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
 
