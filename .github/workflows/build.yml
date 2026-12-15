@@ -67,6 +67,10 @@ jobs:
     if: needs.resolve.outputs.skip != 'true'
     runs-on: macos-15-intel
     timeout-minutes: 360
+    env:
+      # 上游支持的原生 TypeScript 编译器（Rust 版）：官方测量比默认的 typescript6 快约 5 倍、
+      # 内存约为一半，且与官方 typescript7 输出逐字节一致；出现兼容问题可改为 typescript7 或删除。
+      DSH_TYPESCRIPT_COMPILER: tsrs
     steps:
       - name: 环境与磁盘
         run: |
@@ -80,8 +84,30 @@ jobs:
           repository: deepseek-ai/deepseek-harness
           ref: ${{ needs.resolve.outputs.ref }}
           path: src
-          fetch-depth: 0
+          # 打包只读 git rev-parse HEAD / git status，不需要完整历史
+          fetch-depth: 1
           persist-credentials: false
+
+      - name: 配置缓存目录
+        run: |
+          cache="$HOME/.cache/dsh-desktop-package-cache"
+          mkdir -p "$cache" "$HOME/.cache/electron-builder"
+          {
+            echo "DSH_DESKTOP_PACKAGE_CACHE_DIR=$cache"
+            echo "PNPM_CONFIG_STORE_DIR=$cache/workspace-pnpm-store"
+            echo "ELECTRON_BUILDER_CACHE=$HOME/.cache/electron-builder"
+            echo "NODE_COMPILE_CACHE=${{ runner.temp }}/node-compile-cache"
+          } >> "$GITHUB_ENV"
+
+      - name: 恢复依赖与下载缓存
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/dsh-desktop-package-cache
+            ~/.cache/electron-builder
+          key: dsh-desktop-${{ runner.os }}-${{ hashFiles('src/pnpm-lock.yaml') }}
+          restore-keys: |
+            dsh-desktop-${{ runner.os }}-
 
       - uses: pnpm/action-setup@v5
         with:
@@ -91,8 +117,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '24.22.3'
-          cache: pnpm
-          cache-dependency-path: src/pnpm-lock.yaml
 
       - name: 安装依赖
         working-directory: src
