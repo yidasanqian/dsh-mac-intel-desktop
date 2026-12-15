@@ -32,6 +32,7 @@ jobs:
       ref: ${{ steps.pick.outputs.ref }}
       version: ${{ steps.pick.outputs.version }}
       sha: ${{ steps.pick.outputs.sha }}
+      prerelease: ${{ steps.pick.outputs.prerelease }}
       skip: ${{ steps.pick.outputs.skip }}
     steps:
       - name: 选择上游版本
@@ -41,20 +42,34 @@ jobs:
         run: |
           set -euo pipefail
           ref="${{ inputs.source_ref }}"
+          prerelease=""
           if [ -z "$ref" ]; then
-            # 按发布时间的倒序取第一个 dsh-v* tag
-            ref=$(gh api "repos/${UPSTREAM_REPO}/releases?per_page=30" \
-              --jq '[.[] | select(.tag_name | startswith("dsh-v"))][0].tag_name')
+            # 按发布时间的倒序取第一个 dsh-v* tag，并跟随上游 Release 的 Pre-release 标记
+            line=$(gh api "repos/${UPSTREAM_REPO}/releases?per_page=30" \
+              --jq '[.[] | select(.tag_name | startswith("dsh-v"))][0] | [.tag_name, .prerelease] | @tsv')
+            ref=${line%%$'\t'*}
+            prerelease=${line#*$'\t'}
+          else
+            # 指定 source_ref 时查该 tag 对应的 Release；查不到留空，稍后按版本号后缀兜底
+            prerelease=$(gh api "repos/${UPSTREAM_REPO}/releases/tags/${ref}" --jq .prerelease 2>/dev/null || true)
           fi
           test -n "$ref" || { echo '未能解析上游 tag'; exit 1; }
           version="${ref#dsh-v}"
+          # 上游没有对应 Release 或字段为空时，带预发布后缀的版本按预发布处理
+          if [ "$prerelease" != "true" ] && [ "$prerelease" != "false" ]; then
+            case "$version" in
+              *-*) prerelease=true ;;
+              *) prerelease=false ;;
+            esac
+          fi
           # 解析成 commit SHA：tag 是可移动引用，构建溯源只认 SHA
           sha=$(gh api "repos/${UPSTREAM_REPO}/commits/${ref}" --jq .sha)
           test -n "$sha" || { echo '未能解析上游 commit'; exit 1; }
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "上游版本：$ref@$sha"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "上游版本：$ref@$sha（prerelease=$prerelease）"
           if gh release view "intel-v${version}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             echo "intel-v${version} 已存在，跳过构建"
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -188,6 +203,7 @@ jobs:
           VERSION: ${{ needs.resolve.outputs.version }}
           UPSTREAM_REF: ${{ needs.resolve.outputs.ref }}
           UPSTREAM_SHA: ${{ needs.resolve.outputs.sha }}
+          PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
         run: |
           set -euo pipefail
           cat > release-notes.md <<EOF
@@ -210,7 +226,9 @@ jobs:
           published=false
           for attempt in 1 2 3; do
             if gh release view "intel-v${VERSION}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-              if gh release upload "intel-v${VERSION}" \
+              if gh release edit "intel-v${VERSION}" --repo "${{ github.repository }}" \
+                   --prerelease="$PRERELEASE" \
+                 && gh release upload "intel-v${VERSION}" \
                    out/dsh-mac-intel-latest.dmg out/version.txt out/SHA256SUMS.txt out/source.txt \
                    --repo "${{ github.repository }}" --clobber; then
                 published=true
@@ -220,7 +238,8 @@ jobs:
                  out/dsh-mac-intel-latest.dmg out/version.txt out/SHA256SUMS.txt out/source.txt \
                  --repo "${{ github.repository }}" \
                  --title "DSH ${VERSION} · Mac Intel（未签名）" \
-                 --notes-file release-notes.md; then
+                 --notes-file release-notes.md \
+                 --prerelease="$PRERELEASE"; then
               published=true
               break
             fi
