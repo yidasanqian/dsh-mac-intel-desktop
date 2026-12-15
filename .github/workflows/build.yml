@@ -151,6 +151,13 @@ jobs:
           cat out/SHA256SUMS.txt out/source.txt
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: 上传 dmg 产物
+        uses: actions/upload-artifact@v5
+        with:
+          name: dmg-${{ github.run_id }}
+          path: out/
+          retention-days: 7
+
       - name: 发布 Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -174,8 +181,32 @@ jobs:
 
           未签名、未公证（ad-hoc 签名），不支持 Electron 内置自动更新，请用 updater/dsh-mac-intel-update.sh 更新，SHA256 见 SHA256SUMS.txt。
           EOF
-          gh release create "intel-v${VERSION}" \
-            out/dsh-mac-intel-latest.dmg out/version.txt out/SHA256SUMS.txt out/source.txt \
-            --repo "${{ github.repository }}" \
-            --title "DSH ${VERSION} · Mac Intel（未签名）" \
-            --notes-file release-notes.md
+          # runner 到 api.github.com 偶发断连，发布失败时带退避重试；
+          # 前一次重试若已建出 Release，只补传资产（--clobber 覆盖半截上传）。
+          published=false
+          for attempt in 1 2 3; do
+            if gh release view "intel-v${VERSION}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              if gh release upload "intel-v${VERSION}" \
+                   out/dsh-mac-intel-latest.dmg out/version.txt out/SHA256SUMS.txt out/source.txt \
+                   --repo "${{ github.repository }}" --clobber; then
+                published=true
+                break
+              fi
+            elif gh release create "intel-v${VERSION}" \
+                 out/dsh-mac-intel-latest.dmg out/version.txt out/SHA256SUMS.txt out/source.txt \
+                 --repo "${{ github.repository }}" \
+                 --title "DSH ${VERSION} · Mac Intel（未签名）" \
+                 --notes-file release-notes.md; then
+              published=true
+              break
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              wait=$((attempt * 15))
+              echo "发布 Release 失败（第 ${attempt} 次），${wait}s 后重试"
+              sleep "$wait"
+            fi
+          done
+          if [ "$published" != true ]; then
+            echo "发布 Release 失败，已重试 3 次"
+            exit 1
+          fi
