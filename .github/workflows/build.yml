@@ -140,6 +140,69 @@ jobs:
       - name: 磁盘（安装后）
         run: df -h /
 
+      - name: 注入已签名的 Computer Use helper
+        env:
+          UPSTREAM_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          # 上游未签名构建不运行需要 Apple 签名凭据的 cua-helper 构建/注入流程，产物会缺
+          # DSH Computer Use.app。官方 npm 包已带同版本、已签名并公证的 arm64/x64 helper，
+          # 放进上游包目录后，pack-local-packages 与 electron-builder 的 asarUnpack 规则会照常打进 app.asar.unpacked。
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          tarball=""
+          for attempt in 1 2 3; do
+            rm -f "$tmp"/*.tgz
+            if npm pack "@deepseek-ai/dsh-cua-macos@${UPSTREAM_VERSION}" \
+                 --pack-destination "$tmp" --silent >/dev/null 2>"$tmp/npm-pack.err"; then
+              tarball=$(find "$tmp" -type f -name '*.tgz' | head -n 1)
+              if [ -n "$tarball" ]; then break; fi
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              wait=$((attempt * 15))
+              echo "下载 @deepseek-ai/dsh-cua-macos@${UPSTREAM_VERSION} 失败（第 ${attempt} 次），${wait}s 后重试"
+              sleep "$wait"
+            fi
+          done
+          if [ -z "$tarball" ]; then
+            cat "$tmp/npm-pack.err" >&2 || true
+            echo "无法从 npm 获取 @deepseek-ai/dsh-cua-macos@${UPSTREAM_VERSION}" >&2
+            exit 1
+          fi
+          tar -xzf "$tarball" -C "$tmp"
+          payload="$tmp/package"
+          node - "$payload" "$UPSTREAM_VERSION" <<'NODE'
+          const { existsSync, readFileSync, statSync } = require('node:fs')
+          const { join } = require('node:path')
+          const [payload, version] = process.argv.slice(2)
+          const fail = (message) => { console.error(message); process.exit(1) }
+          const manifest = JSON.parse(readFileSync(join(payload, 'package.json'), 'utf8'))
+          if (manifest.name !== '@deepseek-ai/dsh-cua-macos' || manifest.version !== version) {
+            fail(`helper 包身份不符：${manifest.name}@${manifest.version}，期望 @deepseek-ai/dsh-cua-macos@${version}`)
+          }
+          const helper = JSON.parse(readFileSync(join(payload, 'cua-helper.json'), 'utf8'))
+          if (helper.schemaVersion !== 2 || helper.version !== version) fail(`helper 清单版本不符：${helper.version}`)
+          for (const arch of ['arm64', 'x64']) {
+            const directory = join(payload, 'native', 'bin', `darwin-${arch}`)
+            const { bundle } = JSON.parse(readFileSync(join(directory, 'current.json'), 'utf8'))
+            if (!/^[a-f0-9]{64}$/.test(bundle)) fail(`darwin-${arch} current.json 无效`)
+            const executable = join(directory, bundle, 'DSH Computer Use.app', 'Contents', 'MacOS', 'dsh-cua-native')
+            if (!existsSync(executable) || (statSync(executable).mode & 0o111) === 0) {
+              fail(`darwin-${arch} helper 缺少可执行文件`)
+            }
+          }
+          NODE
+          target="src/packages/computer-use/cua-macos"
+          test -f "$target/package.json" || { echo "上游源码缺少 $target" >&2; exit 1; }
+          rm -rf "$target/native/bin"
+          mkdir -p "$target/native"
+          cp -R "$payload/native/bin" "$target/native/bin"
+          cp "$payload/cua-helper.json" "$target/cua-helper.json"
+          x64_app=$(find "$target/native/bin/darwin-x64" -type d -name 'DSH Computer Use.app' | head -n 1)
+          test -n "$x64_app" || { echo '缺少 darwin-x64 helper 应用包' >&2; exit 1; }
+          codesign --verify --deep --strict "$x64_app"
+          echo "已注入 Computer Use helper ${UPSTREAM_VERSION}：$x64_app"
+
       - name: 构建未签名 x64 dmg
         working-directory: src
         run: pnpm run package:desktop:mac:x64:unsigned
@@ -167,6 +230,15 @@ jobs:
           set -euo pipefail
           dmg=$(find src -type f -name '*.dmg' -not -path '*/node_modules/*' | head -n 1)
           test -n "$dmg" || { echo '未产出 dmg'; exit 1; }
+          # 产物必须带已签名的 Computer Use helper，否则「自动电脑操作」开关会因插件启动失败而回滚
+          app=$(find src/apps/desktop/.desktop-build -type d -name 'DeepSeek Harness.app' -path '*/unsigned-artifacts/*' | head -n 1)
+          test -n "$app" || { echo '未找到未签名构建的 app 目录'; exit 1; }
+          helper="$app/Contents/Resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-x64"
+          test -f "$helper/current.json" || { echo '产物缺少 Computer Use helper（app.asar.unpacked）'; exit 1; }
+          bundle=$(node -p "require('./$helper/current.json').bundle")
+          test -x "$helper/$bundle/DSH Computer Use.app/Contents/MacOS/dsh-cua-native" || {
+            echo '产物里的 Computer Use helper 不可执行'; exit 1; }
+          codesign --verify --deep --strict "$helper/$bundle/DSH Computer Use.app"
           # 构建溯源：checkout 的实际 commit 必须和 resolve 解析的 SHA 一致
           built_sha=$(git -C src rev-parse HEAD)
           test "$built_sha" = "$UPSTREAM_SHA" || {

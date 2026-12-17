@@ -52,7 +52,7 @@ cd dsh-mac-intel-desktop
 
 - Follows upstream `dsh-v*` tags, including `-rc` / `-alpha`; [sync.yml](.github/workflows/sync.yml) polls every 2 hours and dispatches [build.yml](.github/workflows/build.yml) only when a new tag shows up. Pushes never trigger a build
 - Expect a 1–4 hour lag between an upstream release and the build here. `version.txt` is the upstream version
-- Build: on a `macos-15-intel` runner, checkout the upstream tag → `pnpm run package:desktop:mac:x64:unsigned` → publish the release (with `SHA256SUMS.txt` / `source.txt`)
+- Build: on a `macos-15-intel` runner, checkout the upstream tag → inject the signed Computer Use helper from the matching `@deepseek-ai/dsh-cua-macos` npm package → `pnpm run package:desktop:mac:x64:unsigned` → publish the release (with `SHA256SUMS.txt` / `source.txt`)
 - Manual build: Actions → Build macOS Intel DMG → Run workflow, put a tag in `source_ref`; leave it empty for the newest upstream tag
 
 ## Known limitations

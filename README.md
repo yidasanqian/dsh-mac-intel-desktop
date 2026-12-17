@@ -52,7 +52,7 @@ cd dsh-mac-intel-desktop
 
 - 跟随上游 `dsh-v*` tag，含 `-rc` / `-alpha`；[sync.yml](.github/workflows/sync.yml) 每 2 小时比对一次，有新 tag 才派发 [build.yml](.github/workflows/build.yml)。push 不触发构建
 - 上游发版到这里的包出现通常延迟 1–4 小时。`version.txt` 就是上游版本号
-- 构建：`macos-15-intel` runner 上 checkout 上游 tag → `pnpm run package:desktop:mac:x64:unsigned` → 发 Release（含 `SHA256SUMS.txt` / `source.txt`）
+- 构建：`macos-15-intel` runner 上 checkout 上游 tag → 从 npm 取同版本 `@deepseek-ai/dsh-cua-macos` 的已签名 helper 注入 → `pnpm run package:desktop:mac:x64:unsigned` → 发 Release（含 `SHA256SUMS.txt` / `source.txt`）
 - 手动构建：Actions → Build macOS Intel DMG → Run workflow，`source_ref` 填 tag，留空取上游最新
 
 ## 已知限制
