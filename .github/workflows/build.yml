@@ -205,7 +205,28 @@ jobs:
 
       - name: 构建未签名 x64 dmg
         working-directory: src
-        run: pnpm run package:desktop:mac:x64:unsigned
+        run: |
+          set -uo pipefail
+          # 上游打包后的自检会真实跑 LibreOffice 转换，Intel runner 上偶发超过 60s 超时
+          # （LibreOffice conversion/image rendering timed out），已知与本次构建无关，命中时重试。
+          log="${RUNNER_TEMP:-/tmp}/dsh-package.log"
+          for attempt in 1 2 3; do
+            echo "开始打包（第 ${attempt} 次）"
+            if pnpm run package:desktop:mac:x64:unsigned 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -q -E 'LibreOffice (conversion|image rendering) timed out' "$log"; then
+              echo '打包失败，非已知的上游 LibreOffice 自检超时，不再重试'
+              exit 1
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "上游 LibreOffice 自检偶发超时（第 ${attempt} 次），清理残留后重试"
+              pkill -f soffice || true
+              rm -rf apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts
+              sleep 15
+            fi
+          done
+          exit 1
 
       - name: 磁盘（构建后）
         if: always()
