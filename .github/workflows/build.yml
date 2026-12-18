@@ -146,7 +146,8 @@ jobs:
         run: |
           set -euo pipefail
           # 上游未签名构建不运行需要 Apple 签名凭据的 cua-helper 构建/注入流程，产物会缺
-          # DSH Computer Use.app。官方 npm 包已带同版本、已签名并公证的 arm64/x64 helper，
+          # DSH Computer Use.app。官方 npm 包已带已签名并公证的 arm64/x64 helper，
+          # helper 清单版本是原生 helper 的构建版本，原生代码未变时上游只升包版本号（如 0.3.0-rc.4 内含 rc.3 helper），
           # 放进上游包目录后，pack-local-packages 与 electron-builder 的 asarUnpack 规则会照常打进 app.asar.unpacked。
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
@@ -181,11 +182,18 @@ jobs:
             fail(`helper 包身份不符：${manifest.name}@${manifest.version}，期望 @deepseek-ai/dsh-cua-macos@${version}`)
           }
           const helper = JSON.parse(readFileSync(join(payload, 'cua-helper.json'), 'utf8'))
-          if (helper.schemaVersion !== 2 || helper.version !== version) fail(`helper 清单版本不符：${helper.version}`)
+          if (helper.schemaVersion !== 2 || typeof helper.version !== 'string' || helper.version === '') {
+            fail(`helper 清单无效：${JSON.stringify(helper)}`)
+          }
+          if (helper.version !== version) {
+            console.log(`helper 清单版本 ${helper.version} 与包版本 ${version} 不同（原生 helper 未重建），按包版本继续`)
+          }
+          const applications = new Map((helper.applications ?? []).map((entry) => [entry.architecture, entry.bundle]))
           for (const arch of ['arm64', 'x64']) {
             const directory = join(payload, 'native', 'bin', `darwin-${arch}`)
             const { bundle } = JSON.parse(readFileSync(join(directory, 'current.json'), 'utf8'))
             if (!/^[a-f0-9]{64}$/.test(bundle)) fail(`darwin-${arch} current.json 无效`)
+            if (applications.get(arch) !== bundle) fail(`darwin-${arch} helper 清单与 current.json 不一致`)
             const executable = join(directory, bundle, 'DSH Computer Use.app', 'Contents', 'MacOS', 'dsh-cua-native')
             if (!existsSync(executable) || (statSync(executable).mode & 0o111) === 0) {
               fail(`darwin-${arch} helper 缺少可执行文件`)
