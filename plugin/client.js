@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
       'action.retry': '重试下载',
       'action.resume': '继续下载',
       'action.manual': '手动下载',
-      'hint.install': '会先退出应用，再替换 /Applications 里的 bundle。',
+      'hint.install': '会先退出应用，再替换 /Applications 里的 bundle；新版本复制并校验通过后才换入，失败保留旧版本。',
       'hint.size': '安装包约 {size}',
     }
 
@@ -81,7 +81,7 @@ window.__ModuleLoader__.load({
       'action.retry': 'Retry download',
       'action.resume': 'Resume download',
       'action.manual': 'Download manually',
-      'hint.install': 'Quits the app, replaces the bundle in /Applications, then relaunches.',
+      'hint.install': 'Quits the app, stages and verifies the new bundle in /Applications, swaps it in (the old version is kept on failure), then relaunches.',
       'hint.size': 'Install package about {size}',
     }
 

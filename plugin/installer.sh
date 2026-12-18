@@ -5,7 +5,14 @@
 # macOS nohup exits with "can't detach from console" before running anything.
 #
 # 这里做所有需要写 /Applications 的动作：等调用方返回、退出应用、挂载 dmg、
-# 替换 bundle、清 quarantine、以原用户身份重启，并把结果写进 last-install.json。
+# 把新 bundle 复制到暂存目录并校验、原子换入、清 quarantine、以原用户身份
+# 重启，并把结果写进 last-install.json。
+#
+# 为什么不能先 `rm -rf "$APP"` 再往原路径 ditto：中途任何一次写入失败
+# （0.3.0-rc.4 那次是在原路径写到一半，ditto 从某个文件开始后面全部
+# "Operation not permitted"）都会留下一个半残的 bundle，而旧版本已经被删掉，
+# 结果是「更新完应用起不来」。现在复制和换入分两步：复制失败旧版本原样保留，
+# 校验通过才 rename 换入，换入失败还会回滚。
 set -u
 LOG="@@LOG@@"
 exec >>"$LOG" 2>&1
@@ -17,6 +24,7 @@ RESULT="@@RESULT@@"
 OWNER_UID=@@UID@@
 OWNER_GID=@@GID@@
 MNT="$(/usr/bin/mktemp -d /tmp/dsh-mac-intel-install.XXXXXX)"
+STAGE_PARENT=""
 
 finish() {
   printf '{"ok":%s,"version":"%s","message":"%s","at":"%s"}\n' "$1" "$EXPECT" "$2" "$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')" > "$RESULT"
@@ -27,6 +35,10 @@ finish() {
 cleanup() {
   /usr/bin/hdiutil detach "$MNT" -quiet -force >/dev/null 2>&1 || true
   /bin/rm -rf "$MNT"
+  # 暂存目录没被正常清掉（脚本中途退出、换入后 rm 失败）时在这里兜底。
+  if [ -n "$STAGE_PARENT" ] && [ -d "$STAGE_PARENT" ]; then
+    /bin/rm -rf "$STAGE_PARENT" >/dev/null 2>&1 || true
+  fi
 }
 trap cleanup EXIT
 
@@ -56,19 +68,79 @@ if [ ! -d "$MNT/DeepSeek Harness.app" ]; then
   exit 1
 fi
 
-echo "replace $APP"
-/bin/rm -rf "$APP"
-if ! /usr/bin/ditto "$MNT/DeepSeek Harness.app" "$APP"; then
-  finish false "写入 /Applications 失败"
+# 第一步：复制到 /Applications 下的暂存目录（新路径，不碰旧 bundle）。
+# 不用 /tmp：换入要 rename，必须和 /Applications 同一个卷才是原子的。
+STAGE_PARENT="$(/usr/bin/mktemp -d /Applications/.dsh-install.XXXXXX)"
+if [ -z "$STAGE_PARENT" ] || [ ! -d "$STAGE_PARENT" ]; then
+  finish false "创建暂存目录失败（旧版本保持不动）"
   exit 1
 fi
+echo "stage to $STAGE_PARENT"
+STAGE_APP="$STAGE_PARENT/DeepSeek Harness.app"
+DITTO_ERR="$STAGE_PARENT/ditto.err"
+if ! /usr/bin/ditto "$MNT/DeepSeek Harness.app" "$STAGE_APP" 2>"$DITTO_ERR"; then
+  echo "ditto failed, last lines:"
+  /usr/bin/tail -n 20 "$DITTO_ERR"
+  /bin/rm -rf "$STAGE_PARENT"
+  STAGE_PARENT=""
+  finish false "复制新版本失败（旧版本保持不动）"
+  exit 1
+fi
+
+# 第二步：校验暂存副本。文件数对齐 dmg 源、版本号一致、关键运行时文件存在、
+# ad-hoc 签名完整。任何一项不过都不换入——宁可停在旧版本，也不装一个半成品。
+SRC_COUNT="$(/usr/bin/find "$MNT/DeepSeek Harness.app" | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
+NEW_COUNT="$(/usr/bin/find "$STAGE_APP" | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
+NEW="$(/usr/bin/defaults read "$STAGE_APP/Contents/Info" CFBundleShortVersionString 2>/dev/null)"
+echo "staged version: $NEW expected: $EXPECT files: $NEW_COUNT/$SRC_COUNT"
+VERIFY_ERR=""
+if [ "$NEW" != "$EXPECT" ]; then
+  VERIFY_ERR="版本是 ${NEW}，期望 ${EXPECT}"
+elif [ "$NEW_COUNT" != "$SRC_COUNT" ]; then
+  VERIFY_ERR="文件数 $NEW_COUNT 与 dmg 内 $SRC_COUNT 不一致"
+elif [ ! -f "$STAGE_APP/Contents/Resources/runtime/primary-runtime/runtime.json" ]; then
+  VERIFY_ERR="缺少 primary-runtime/runtime.json"
+elif [ ! -f "$STAGE_APP/Contents/Resources/runtime/versions.json" ]; then
+  VERIFY_ERR="缺少 runtime/versions.json"
+fi
+if [ -z "$VERIFY_ERR" ] && ! /usr/bin/codesign -v --deep --strict "$STAGE_APP" >/dev/null 2>&1; then
+  VERIFY_ERR="codesign 校验失败"
+fi
+if [ -n "$VERIFY_ERR" ]; then
+  echo "verify failed: $VERIFY_ERR"
+  /bin/rm -rf "$STAGE_PARENT"
+  STAGE_PARENT=""
+  finish false "新版本校验失败（${VERIFY_ERR}），旧版本保持不动"
+  exit 1
+fi
+
+# 第三步：rename 换入。先把旧包挪开（同一卷，原子），再把暂存包挪到正式路径；
+# 第二步失败就把旧包挪回来。rm -rf 旧包放在最后，失败也不影响已就位的新版本。
+echo "replace $APP"
+OLD="$(/usr/bin/dirname "$APP")/.$(/usr/bin/basename "$APP" .app).old.$$.app"
+if ! /bin/mv "$APP" "$OLD"; then
+  /bin/rm -rf "$STAGE_PARENT"
+  STAGE_PARENT=""
+  finish false "无法移走旧版本，更新中止"
+  exit 1
+fi
+if ! /bin/mv "$STAGE_APP" "$APP"; then
+  echo "swap failed, rollback to $OLD"
+  /bin/mv "$OLD" "$APP" || true
+  /bin/rm -rf "$STAGE_PARENT"
+  STAGE_PARENT=""
+  finish false "换入新版本失败，已回滚到旧版本"
+  exit 1
+fi
+/bin/rm -rf "$OLD" "$STAGE_PARENT" >/dev/null 2>&1 || true
+STAGE_PARENT=""
 /usr/bin/xattr -dr com.apple.quarantine "$APP" >/dev/null 2>&1 || true
 /usr/bin/hdiutil detach "$MNT" -quiet -force >/dev/null 2>&1 || true
 
 NEW="$(/usr/bin/defaults read "$APP/Contents/Info" CFBundleShortVersionString 2>/dev/null)"
 echo "new version: $NEW expected: $EXPECT"
 if [ "$NEW" != "$EXPECT" ]; then
-  finish false "写入后版本是 $NEW，期望 $EXPECT"
+  finish false "写入后版本是 ${NEW}，期望 ${EXPECT}"
   exit 1
 fi
 
@@ -124,10 +196,10 @@ done
 echo "relaunched: $RUNNING"
 
 if [ "$RUNNING" -eq 1 ]; then
-  finish true "已更新到 $NEW"
+  finish true "已更新到 ${NEW}"
 elif [ -n "$RELAUNCH_ERR" ]; then
-  finish false "已更新到 $NEW，但自动重启失败（$RELAUNCH_ERR）"
+  finish false "已更新到 ${NEW}，但自动重启失败（${RELAUNCH_ERR}）"
 else
-  finish false "已更新到 $NEW，但自动重启失败，请手动打开应用"
+  finish false "已更新到 ${NEW}，但自动重启失败，请手动打开应用"
 fi
 exit 0

@@ -16,8 +16,10 @@
  *      和失败原因都写进 `download.log`。
  *   3. 安装：生成一份 root 安装脚本，用 `osascript ... with administrator
  *      privileges` 弹系统授权后以 nohup 分离运行。脚本等应用退出、挂载 dmg、
- *      替换 bundle、清 quarantine、以原用户身份重启应用，并把结果写进
- *      `last-install.json`；下次宿主启动时由界面回执。
+ *      把新 bundle 复制到 /Applications 下的暂存目录并校验（版本、文件数、
+ *      关键运行时文件、codesign），通过后 rename 原子换入（失败回滚旧版本）、
+ *      清 quarantine、以原用户身份重启应用，并把结果写进 `last-install.json`；
+ *      下次宿主启动时由界面回执。
  *
  * 安全：只接受本机页面发来的 POST（回环 TCP 对端 + 同名 Host + 无代理头 +
  * sec-fetch-site 为空或 same-origin）。真正动手前还有 macOS 管理员授权这一道
