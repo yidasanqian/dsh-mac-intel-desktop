@@ -23,8 +23,13 @@ EXPECT="@@EXPECT@@"
 RESULT="@@RESULT@@"
 OWNER_UID=@@UID@@
 OWNER_GID=@@GID@@
+APP_DIR="$(/usr/bin/dirname "$APP")"
 MNT="$(/usr/bin/mktemp -d /tmp/dsh-mac-intel-install.XXXXXX)"
 STAGE_PARENT=""
+OLD=""
+# 0 = 还没换入；1 = 新包已在正式路径上。只有 1 才允许删旧包——换入失败时
+# OLD 是唯一的旧版本，要留着回滚。
+SWAPPED=0
 
 finish() {
   printf '{"ok":%s,"version":"%s","message":"%s","at":"%s"}\n' "$1" "$EXPECT" "$2" "$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')" > "$RESULT"
@@ -38,6 +43,11 @@ cleanup() {
   # 暂存目录没被正常清掉（脚本中途退出、换入后 rm 失败）时在这里兜底。
   if [ -n "$STAGE_PARENT" ] && [ -d "$STAGE_PARENT" ]; then
     /bin/rm -rf "$STAGE_PARENT" >/dev/null 2>&1 || true
+  fi
+  # 升级成功（SWAPPED=1）后旧包不能在 /Applications 里留着：占 1G 空间，还可能
+  # 被 LaunchServices 当成第二个应用。脚本中途被 kill 时也在这里兜底删掉。
+  if [ "$SWAPPED" -eq 1 ] && [ -n "$OLD" ] && [ -e "$OLD" ]; then
+    /bin/rm -rf "$OLD" >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
@@ -70,7 +80,7 @@ fi
 
 # 第一步：复制到 /Applications 下的暂存目录（新路径，不碰旧 bundle）。
 # 不用 /tmp：换入要 rename，必须和 /Applications 同一个卷才是原子的。
-STAGE_PARENT="$(/usr/bin/mktemp -d /Applications/.dsh-install.XXXXXX)"
+STAGE_PARENT="$(/usr/bin/mktemp -d "$APP_DIR/.dsh-install.XXXXXX")"
 if [ -z "$STAGE_PARENT" ] || [ ! -d "$STAGE_PARENT" ]; then
   finish false "创建暂存目录失败（旧版本保持不动）"
   exit 1
@@ -115,9 +125,9 @@ if [ -n "$VERIFY_ERR" ]; then
 fi
 
 # 第三步：rename 换入。先把旧包挪开（同一卷，原子），再把暂存包挪到正式路径；
-# 第二步失败就把旧包挪回来。rm -rf 旧包放在最后，失败也不影响已就位的新版本。
+# 这一步失败就把旧包挪回来。
 echo "replace $APP"
-OLD="$(/usr/bin/dirname "$APP")/.$(/usr/bin/basename "$APP" .app).old.$$.app"
+OLD="$APP_DIR/.$(/usr/bin/basename "$APP" .app).old.$$.app"
 if ! /bin/mv "$APP" "$OLD"; then
   /bin/rm -rf "$STAGE_PARENT"
   STAGE_PARENT=""
@@ -132,8 +142,35 @@ if ! /bin/mv "$STAGE_APP" "$APP"; then
   finish false "换入新版本失败，已回滚到旧版本"
   exit 1
 fi
+SWAPPED=1
+
+# 第四步：升级成功后删旧包。旧版本 bundle 和暂存目录都不留在 /Applications 里；
+# 顺手把以前失败/中断留下的 .dsh-install.* 和 .old.*.app 一起扫掉。删不掉时
+# 不吞掉：日志记一条，回执里也带上，界面能看到。
+echo "remove old bundle $OLD"
 /bin/rm -rf "$OLD" "$STAGE_PARENT" >/dev/null 2>&1 || true
+if [ -e "$OLD" ]; then
+  /bin/sleep 0.5
+  /bin/rm -rf "$OLD" >/dev/null 2>&1 || true
+fi
+OLD_LEFT=""
+if [ -e "$OLD" ]; then
+  OLD_LEFT="，旧版本残留未删除：$OLD"
+  echo "warning: old bundle still present at $OLD"
+else
+  echo "removed old bundle $OLD"
+fi
 STAGE_PARENT=""
+for stale in "$APP_DIR/.dsh-install."* "$APP_DIR/.$(/usr/bin/basename "$APP" .app).old."*".app"; do
+  [ -e "$stale" ] || continue
+  [ "$stale" = "$OLD" ] && continue
+  /bin/rm -rf "$stale" >/dev/null 2>&1 || true
+  if [ -e "$stale" ]; then
+    echo "warning: stale leftover still present at $stale"
+  else
+    echo "removed stale leftover $stale"
+  fi
+done
 /usr/bin/xattr -dr com.apple.quarantine "$APP" >/dev/null 2>&1 || true
 /usr/bin/hdiutil detach "$MNT" -quiet -force >/dev/null 2>&1 || true
 
@@ -196,10 +233,10 @@ done
 echo "relaunched: $RUNNING"
 
 if [ "$RUNNING" -eq 1 ]; then
-  finish true "已更新到 ${NEW}"
+  finish true "已更新到 ${NEW}${OLD_LEFT}"
 elif [ -n "$RELAUNCH_ERR" ]; then
-  finish false "已更新到 ${NEW}，但自动重启失败（${RELAUNCH_ERR}）"
+  finish false "已更新到 ${NEW}${OLD_LEFT}，但自动重启失败（${RELAUNCH_ERR}）"
 else
-  finish false "已更新到 ${NEW}，但自动重启失败，请手动打开应用"
+  finish false "已更新到 ${NEW}${OLD_LEFT}，但自动重启失败，请手动打开应用"
 fi
 exit 0

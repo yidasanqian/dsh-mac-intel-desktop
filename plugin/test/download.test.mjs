@@ -270,6 +270,31 @@ console.log('\n── scenario 6 result (restore persisted state) ──')
 console.log(`phase=${restored.download.phase} bytes=${restored.download.receivedBytes}`)
 const restoreOk = restored.download.phase === 'ready' && restored.download.receivedBytes === BODY.length
 
+// ── scenario 7: after a successful upgrade the installed package is removed ──
+// 升级成功后宿主重启：download.json 里还记着已经装上的那一版安装包，插件要把它
+// 和 download.json 一起删掉，不能把 300 MB 的旧包留在 downloads 里。
+let cleanupOk = true
+if (INSTALLED !== '') {
+  const installedDmg = join(home, 'dsh-mac-intel-update', 'downloads', `dsh-mac-intel-latest-${INSTALLED}.dmg`)
+  await writeFile(installedDmg, BODY)
+  await writeFile(join(home, 'dsh-mac-intel-update', 'download.json'), JSON.stringify({
+    phase: 'ready', version: INSTALLED, percent: 100, receivedBytes: BODY.length,
+    totalBytes: BODY.length, path: installedDmg, sha256: SHA, error: null,
+  }))
+  const routes4 = new Map()
+  const plugin4 = await import(`${pathToFileURL(PLUGIN).href}?fresh=7`)
+  plugin4.apply({ effect: (f) => { const d = f(); return () => d?.() }, webServer: { register: (r) => { routes4.set(r.path, r.handler); return () => {} } } })
+  await new Promise(r => setTimeout(r, 300))
+  let body4 = ''
+  await routes4.get('/dsh-mac-intel-update/api/status')({ method: 'GET', url: '/dsh-mac-intel-update/api/status', headers: { host: '127.0.0.1:64908' }, socket: { remoteAddress: '127.0.0.1' } }, { writeHead() {}, end(c) { body4 += c ?? '' } })
+  const afterUpgrade = JSON.parse(body4)
+  const dmgGone = await stat(installedDmg).then(() => false).catch(() => true)
+  const stateGone = await stat(join(home, 'dsh-mac-intel-update', 'download.json')).then(() => false).catch(() => true)
+  console.log('\n── scenario 7 result (remove package after upgrade) ──')
+  console.log(`phase=${afterUpgrade.download.phase} dmgGone=${dmgGone} downloadJsonGone=${stateGone}`)
+  cleanupOk = afterUpgrade.download.phase === 'idle' && dmgGone && stateGone
+}
+
 server.close()
-console.log(`\nRESULT resume=${resumeOk ? 'PASS' : 'FAIL'} cause+kept=${failureOk ? 'PASS' : 'FAIL'} rangeStripped=${rangeStrippedOk ? 'PASS' : 'FAIL'} cancel=${cancelOk ? 'PASS' : 'FAIL'} adopt=${adoptOk ? 'PASS' : 'FAIL'} restore=${restoreOk ? 'PASS' : 'FAIL'}`)
-process.exitCode = resumeOk && failureOk && rangeStrippedOk && cancelOk && adoptOk && restoreOk ? 0 : 1
+console.log(`\nRESULT resume=${resumeOk ? 'PASS' : 'FAIL'} cause+kept=${failureOk ? 'PASS' : 'FAIL'} rangeStripped=${rangeStrippedOk ? 'PASS' : 'FAIL'} cancel=${cancelOk ? 'PASS' : 'FAIL'} adopt=${adoptOk ? 'PASS' : 'FAIL'} restore=${restoreOk ? 'PASS' : 'FAIL'} cleanup=${cleanupOk ? 'PASS' : 'FAIL'}`)
+process.exitCode = resumeOk && failureOk && rangeStrippedOk && cancelOk && adoptOk && restoreOk && cleanupOk ? 0 : 1

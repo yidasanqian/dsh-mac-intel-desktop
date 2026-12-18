@@ -50,7 +50,7 @@ const indexOf = (needle) => {
 assert.ok(!/^\s*\/bin\/rm -rf "\$APP"\s*$/m.test(rendered), '不能在复制前 rm -rf 旧 bundle')
 
 // 关键步骤顺序：暂存复制 → 校验 → 移走旧包 → 换入 → 失败回滚。
-const stage = indexOf('mktemp -d /Applications/.dsh-install.XXXXXX')
+const stage = indexOf('mktemp -d "$APP_DIR/.dsh-install.XXXXXX"')
 const ditto = indexOf('/usr/bin/ditto "$MNT/DeepSeek Harness.app" "$STAGE_APP"')
 const verify = indexOf('codesign -v --deep --strict "$STAGE_APP"')
 const moveOld = indexOf('/bin/mv "$APP" "$OLD"')
@@ -62,6 +62,19 @@ assert.ok(moveNew < rollback, '换入失败后的回滚必须在换入之后')
 // 旧包在新包就位前不能被删除：唯一一次 rm -rf "$OLD" 必须出现在换入之后。
 const rmOld = indexOf('/bin/rm -rf "$OLD" "$STAGE_PARENT"')
 assert.ok(rmOld > moveNew, '旧包只能在换入成功后删除')
+
+// 升级成功后必须真的删旧包：删除后要检查还在不在，删不掉要在回执里带上。
+const removeSection = rendered.slice(indexOf('echo "remove old bundle $OLD"'))
+assert.ok(removeSection.includes('if [ -e "$OLD" ]; then'), '删完旧包要检查是否还在')
+assert.ok(removeSection.includes('OLD_LEFT='), '旧包删不掉要记进回执')
+assert.ok(rendered.includes('已更新到 ${NEW}${OLD_LEFT}'), '成功回执要带上旧包残留信息')
+// 换入成功后置 SWAPPED=1，cleanup 兜底只在 SWAPPED=1 时才删旧包（失败时 OLD 是唯一副本，不能删）。
+assert.ok(rendered.includes('SWAPPED=1'), '换入成功后要置 SWAPPED=1')
+const cleanupBlock = rendered.slice(indexOf('cleanup() {'), indexOf('trap cleanup EXIT'))
+assert.ok(cleanupBlock.includes('[ "$SWAPPED" -eq 1 ]'), 'cleanup 只能在换入成功后删旧包')
+// 以前失败/中断留下的暂存目录和旧包也要在成功后被扫掉。
+assert.ok(rendered.includes('"$APP_DIR/.dsh-install."*'), '要清扫遗留的暂存目录')
+assert.ok(rendered.includes('.old."*".app'), '要清扫遗留的旧包')
 
 // 校验项不能少：版本、文件数、运行时关键文件、签名。
 for (const needle of ['CFBundleShortVersionString', 'SRC_COUNT', 'NEW_COUNT', 'primary-runtime/runtime.json', 'runtime/versions.json', 'codesign']) {

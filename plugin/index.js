@@ -18,8 +18,9 @@
  *      privileges` 弹系统授权后以 nohup 分离运行。脚本等应用退出、挂载 dmg、
  *      把新 bundle 复制到 /Applications 下的暂存目录并校验（版本、文件数、
  *      关键运行时文件、codesign），通过后 rename 原子换入（失败回滚旧版本）、
- *      清 quarantine、以原用户身份重启应用，并把结果写进 `last-install.json`；
- *      下次宿主启动时由界面回执。
+ *      升级成功后删除旧 bundle 与残留暂存目录、清 quarantine、以原用户身份重启
+ *      应用，并把结果写进 `last-install.json`；下次宿主启动时由界面回执，并把
+ *      已经装上的那份 dmg 删掉。
  *
  * 安全：只接受本机页面发来的 POST（回环 TCP 对端 + 同名 Host + 无代理头 +
  * sec-fetch-site 为空或 same-origin）。真正动手前还有 macOS 管理员授权这一道
@@ -32,7 +33,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream, readFileSync } from 'node:fs'
 import { promises as fsp } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 
 /** 没有 web carrier 就没有路由。 */
 export const inject = ['webServer']
@@ -217,6 +218,23 @@ function totalFromContentRange(header) {
   return match === null ? null : Number(match[1])
 }
 
+/**
+ * 升级成功后删掉已经装上的安装包：版本已经进了 /Applications，dmg 再留着只是
+ * 白占 300 MB 磁盘。只删 downloads 目录里我们自己下的文件（download.json 是
+ * 磁盘上的数据，先确认路径在 DOWNLOAD_DIR 里再动手），不碰别处。
+ * @param {string} file - 安装包路径。
+ * @param {string} version - 该安装包对应的版本。
+ * @returns {Promise<void>}
+ */
+async function discardInstalledPackage(file, version) {
+  if (typeof file !== 'string' || !file.startsWith(`${DOWNLOAD_DIR}${sep}`)) return
+  const installed = readInstalledVersion()
+  if (installed === null || compareVersions(version, installed) > 0) return
+  await fsp.rm(file, { force: true }).catch(() => {})
+  await fsp.rm(`${file}.part`, { force: true }).catch(() => {})
+  await logDownload(`removed package ${version} after successful install`)
+}
+
 /** 本进程里已经认领过的本地包路径；同一份文件不重复算哈希。 */
 let adoptAttempted = null
 
@@ -228,8 +246,12 @@ let adoptAttempted = null
 async function adoptExistingDownload() {
   if (downloadTask !== null || download.phase !== 'idle' || check.version === null) return
   const installed = readInstalledVersion()
-  if (installed !== null && compareVersions(check.version, installed) <= 0) return
   const dest = join(DOWNLOAD_DIR, `${DMG_NAME.replace(/\.dmg$/, '')}-${check.version}.dmg`)
+  if (installed !== null && compareVersions(check.version, installed) <= 0) {
+    // 这个版本已经装上了：上次升级成功后留下的安装包没有用了，删掉。
+    await discardInstalledPackage(dest, check.version)
+    return
+  }
   if (adoptAttempted === dest) return
   const size = await fileSizeOf(dest)
   if (size === 0) return
@@ -270,7 +292,13 @@ async function restoreDownload(saved) {
   if (saved === null || typeof saved !== 'object') return
   if (saved.phase !== 'ready' || typeof saved.path !== 'string' || typeof saved.version !== 'string') return
   const installed = readInstalledVersion()
-  if (installed !== null && compareVersions(saved.version, installed) <= 0) return
+  if (installed !== null && compareVersions(saved.version, installed) <= 0) {
+    // 升级已经成功（这个版本或更新的版本已在 /Applications 里）：旧包删掉，
+    // download.json 也清掉，免得下次启动又认回一份已经不存在的包。
+    await discardInstalledPackage(saved.path, saved.version)
+    await fsp.rm(DOWNLOAD_STATE_FILE, { force: true }).catch(() => {})
+    return
+  }
   const size = await fileSizeOf(saved.path)
   if (size === 0 || size !== saved.receivedBytes) return
   download = {

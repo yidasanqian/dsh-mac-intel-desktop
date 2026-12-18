@@ -10,7 +10,8 @@ DSH 桌面版插件，给 [dsh-mac-intel-desktop](https://github.com/yidasanqian
 - 「检查更新」把最新版本和 `/Applications/DeepSeek Harness.app` 的 `CFBundleShortVersionString` 比对
 - 「下载更新」把 dmg 流式下载到 `~/.dsh/dsh-mac-intel-update/downloads/`，并按 Release 的 `SHA256SUMS.txt` 校验。下载**支持断点续传**：断流、空闲超时、5xx 会自动重试，每次都从已落盘的字节继续；重试上限 6 次，仍失败会保留 `.part`，再点一次就接着下（有残留时按钮显示「继续下载」）
 - 下载失败时界面会给出原因（含底层 socket 错误，例如 `terminated / UND_ERR_SOCKET: other side closed`）和已保留的字节数，并多出「手动下载」按钮，用系统浏览器打开该 Release 页自行下载
-- 「安装并重启」弹 macOS 管理员授权，跑一个分离的 root 脚本：退出应用 → 挂载 dmg → 把新 bundle 复制到 `/Applications` 下的暂存目录并校验（版本、文件数、关键运行时文件、codesign）→ rename 原子换入、失败回滚旧版本 → 清 quarantine → 以原用户身份重启。复制或校验失败时旧版本保持不动，不会留下半残的 bundle
+- 「安装并重启」弹 macOS 管理员授权，跑一个分离的 root 脚本：退出应用 → 挂载 dmg → 把新 bundle 复制到 `/Applications` 下的暂存目录并校验（版本、文件数、关键运行时文件、codesign）→ rename 原子换入、失败回滚旧版本 → 升级成功后删除旧 bundle 与遗留的暂存目录/旧包 → 清 quarantine → 以原用户身份重启。复制或校验失败时旧版本保持不动，不会留下半残的 bundle；旧包删不掉会写进日志和回执
+- 升级成功后宿主重启时会删掉已经装上的那份 dmg（`downloads/` 里不再留 300 MB 旧包），并清掉 `download.json`
 - 上次安装结果写进 `~/.dsh/dsh-mac-intel-update/last-install.json`，重启后界面显示回执
 - 下载尝试、失败原因、校验结果逐行写进 `~/.dsh/dsh-mac-intel-update/download.log`
 
