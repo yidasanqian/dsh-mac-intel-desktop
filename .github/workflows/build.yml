@@ -262,6 +262,10 @@ jobs:
           # 产物必须带已签名的 Computer Use helper，否则「自动电脑操作」开关会因插件启动失败而回滚
           app=$(find src/apps/desktop/.desktop-build -type d -name 'DeepSeek Harness.app' -path '*/unsigned-artifacts/*' | head -n 1)
           test -n "$app" || { echo '未找到未签名构建的 app 目录'; exit 1; }
+          # 更新检测以 app 的 CFBundleShortVersionString 为本地版本，必须等于上游版本号，不能用旧的 helper 清单版本
+          app_version=$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")
+          test "$app_version" = "$UPSTREAM_VERSION" || {
+            echo "产物版本 ${app_version} 与上游版本 ${UPSTREAM_VERSION} 不一致"; exit 1; }
           helper="$app/Contents/Resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-x64"
           test -f "$helper/current.json" || { echo '产物缺少 Computer Use helper（app.asar.unpacked）'; exit 1; }
           bundle=$(node -p "require('./$helper/current.json').bundle")
