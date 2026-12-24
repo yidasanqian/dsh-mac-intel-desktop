@@ -179,7 +179,9 @@ const waitDone = async () => {
 // ── scenario 1: two mid-body drops, then completion via resume ─────────────
 const checked = await call('/dsh-mac-intel-update/api/check?refresh=1')
 console.log(`check: channel=${checked.channel} latest=${checked.latest?.version} size=${checked.latest?.size} available=${checked.updateAvailable}`)
-const channelOk = checked.channel === 'stable' && checked.latest?.version === VERSION && checked.updateAvailable === true
+// CI runner 上没装应用，installedVersion 为 null 时 updateAvailable 本来就是 false。
+const channelOk = checked.channel === 'stable' && checked.latest?.version === VERSION
+  && (INSTALLED === '' || checked.updateAvailable === true)
 
 const started = await call(`/dsh-mac-intel-update/api/download?version=${VERSION}`)
 console.log(`download acknowledged: phase=${started.download.phase} received=${started.download.receivedBytes}`)
