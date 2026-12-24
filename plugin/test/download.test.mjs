@@ -23,8 +23,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const PLUGIN = fileURLToPath(new URL('../index.js', import.meta.url))
 // 版本必须比 /Applications 里装的那份**新**，否则插件按「已是最新」直接 409，
-// 后面的下载路径一条都跑不到。装的那份会随更新往前走，这里跟着它取预发布后缀，
-// 免得每次发版都要改测试。
+// 后面的下载路径一条都跑不到。默认渠道是 stable（正式版，收 rc、不收 alpha），
+// 所以这里取已装版本的下一 patch 号加 `-rc.999`：既比已装的新，又符合默认渠道，
+// 装的那份随更新往前走也不用改测试。
 const INSTALLED = (() => {
   try {
     return execFileSync('/usr/bin/plutil', [
@@ -35,7 +36,11 @@ const INSTALLED = (() => {
     return ''
   }
 })()
-const VERSION = INSTALLED === '' ? '0.2.3-alpha.3' : `${INSTALLED}-test.1`
+const VERSION = (() => {
+  if (INSTALLED === '') return '0.2.3-rc.3'
+  const [major, minor, patch] = INSTALLED.split('-')[0].split('.').map(Number)
+  return `${major}.${minor}.${patch + 1}-rc.999`
+})()
 const BODY = randomBytes(3 * 1024 * 1024 + 12345)          // odd size on purpose
 const SHA = createHash('sha256').update(BODY).digest('hex')
 
@@ -55,16 +60,28 @@ const server = createServer((req, res) => {
   if (url.pathname === '/api/releases') {
     const base = `http://127.0.0.1:${server.address().port}`
     res.writeHead(200, { 'content-type': 'application/json' })
-    res.end(JSON.stringify([{
-      tag_name: `intel-v${VERSION}`,
-      published_at: '2026-12-02T00:00:00Z',
-      html_url: `${base}/releases/tag/intel-v${VERSION}`,
-      draft: false,
-      assets: [
-        { name: 'dsh-mac-intel-latest.dmg', size: BODY.length, browser_download_url: `${base}/releases/download/intel-v${VERSION}/dsh-mac-intel-latest.dmg` },
-        { name: 'SHA256SUMS.txt', browser_download_url: `${base}/releases/download/intel-v${VERSION}/SHA256SUMS.txt` },
-      ],
-    }]))
+    const asset = (version, name) => ({
+      name,
+      ...(name === 'dsh-mac-intel-latest.dmg' ? { size: BODY.length } : {}),
+      browser_download_url: `${base}/releases/download/intel-v${version}/${name}`,
+    })
+    res.end(JSON.stringify([
+      // 更“新”的 alpha 必须被默认的 stable 渠道过滤掉，否则 latest 会指向它。
+      {
+        tag_name: 'intel-v99.0.0-alpha.1',
+        published_at: '2026-12-03T00:00:00Z',
+        html_url: `${base}/releases/tag/intel-v99.0.0-alpha.1`,
+        draft: false,
+        assets: [asset('99.0.0-alpha.1', 'dsh-mac-intel-latest.dmg'), asset('99.0.0-alpha.1', 'SHA256SUMS.txt')],
+      },
+      {
+        tag_name: `intel-v${VERSION}`,
+        published_at: '2026-12-02T00:00:00Z',
+        html_url: `${base}/releases/tag/intel-v${VERSION}`,
+        draft: false,
+        assets: [asset(VERSION, 'dsh-mac-intel-latest.dmg'), asset(VERSION, 'SHA256SUMS.txt')],
+      },
+    ]))
     return
   }
   if (url.pathname === `/releases/download/intel-v${VERSION}/SHA256SUMS.txt`) {
@@ -161,7 +178,8 @@ const waitDone = async () => {
 
 // ── scenario 1: two mid-body drops, then completion via resume ─────────────
 const checked = await call('/dsh-mac-intel-update/api/check?refresh=1')
-console.log(`check: latest=${checked.latest?.version} size=${checked.latest?.size} available=${checked.updateAvailable}`)
+console.log(`check: channel=${checked.channel} latest=${checked.latest?.version} size=${checked.latest?.size} available=${checked.updateAvailable}`)
+const channelOk = checked.channel === 'stable' && checked.latest?.version === VERSION && checked.updateAvailable === true
 
 const started = await call(`/dsh-mac-intel-update/api/download?version=${VERSION}`)
 console.log(`download acknowledged: phase=${started.download.phase} received=${started.download.receivedBytes}`)
@@ -296,5 +314,5 @@ if (INSTALLED !== '') {
 }
 
 server.close()
-console.log(`\nRESULT resume=${resumeOk ? 'PASS' : 'FAIL'} cause+kept=${failureOk ? 'PASS' : 'FAIL'} rangeStripped=${rangeStrippedOk ? 'PASS' : 'FAIL'} cancel=${cancelOk ? 'PASS' : 'FAIL'} adopt=${adoptOk ? 'PASS' : 'FAIL'} restore=${restoreOk ? 'PASS' : 'FAIL'} cleanup=${cleanupOk ? 'PASS' : 'FAIL'}`)
-process.exitCode = resumeOk && failureOk && rangeStrippedOk && cancelOk && adoptOk && restoreOk && cleanupOk ? 0 : 1
+console.log(`\nRESULT channel=${channelOk ? 'PASS' : 'FAIL'} resume=${resumeOk ? 'PASS' : 'FAIL'} cause+kept=${failureOk ? 'PASS' : 'FAIL'} rangeStripped=${rangeStrippedOk ? 'PASS' : 'FAIL'} cancel=${cancelOk ? 'PASS' : 'FAIL'} adopt=${adoptOk ? 'PASS' : 'FAIL'} restore=${restoreOk ? 'PASS' : 'FAIL'} cleanup=${cleanupOk ? 'PASS' : 'FAIL'}`)
+process.exitCode = channelOk && resumeOk && failureOk && rangeStrippedOk && cancelOk && adoptOk && restoreOk && cleanupOk ? 0 : 1

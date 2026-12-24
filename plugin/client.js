@@ -21,9 +21,9 @@ window.__ModuleLoader__.load({
 
     const zh = {
       'row.title': '更新渠道 · Mac Intel',
-      'row.description': '跟随本仓库最新 Release；切到「仅正式版」可跳过上游 rc / alpha 预发布。官方渠道在这份未签名构建里没有更新源。',
-      'row.channel.latest': '最新构建',
-      'row.channel.stable': '仅正式版',
+      'row.description': '默认「正式版」跟随上游正式版与 rc，对齐官方桌面版的更新策略；「最新构建」会连 alpha 一起收。官方渠道在这份未签名构建里没有更新源。',
+      'row.channel.latest': '最新构建（含 alpha）',
+      'row.channel.stable': '正式版（含 rc）',
       'row.channel.switch': '切换更新渠道',
       'state.checking': '正在检查更新…',
       'state.current': '当前 {version}',
@@ -54,9 +54,9 @@ window.__ModuleLoader__.load({
 
     const en = {
       'row.title': 'Update channel · Mac Intel',
-      'row.description': 'Follows the newest release in this repository. Switch to Stable only to skip upstream rc / alpha prereleases. The official channel has no update feed in this unsigned build.',
-      'row.channel.latest': 'Latest build',
-      'row.channel.stable': 'Stable only',
+      'row.description': 'Defaults to Stable, which follows upstream stable and rc releases like the official desktop update policy; Latest build also takes alpha prereleases. The official channel has no update feed in this unsigned build.',
+      'row.channel.latest': 'Latest build (with alpha)',
+      'row.channel.stable': 'Stable (with rc)',
       'row.channel.switch': 'Switch update channel',
       'state.checking': 'Checking for updates…',
       'state.current': 'Current {version}',
@@ -320,8 +320,8 @@ window.__ModuleLoader__.load({
       const scheduled = installPhase === 'scheduled'
       const supported = state?.supported !== false
       const appInstalled = state?.appInstalled !== false
-      const channel = state?.channel ?? 'latest'
-      const channels = Array.isArray(state?.channels) && state.channels.length > 0 ? state.channels : ['latest']
+      const channel = state?.channel ?? 'stable'
+      const channels = Array.isArray(state?.channels) && state.channels.length > 0 ? state.channels : ['stable', 'latest']
 
       let statusText = ''
       let stateTone = ''

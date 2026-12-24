@@ -63,8 +63,14 @@ const LAST_INSTALL_FILE = join(STATE_DIR, 'last-install.json')
 const DOWNLOAD_STATE_FILE = join(STATE_DIR, 'download.json')
 const LOG_FILE = join(STATE_DIR, 'install.log')
 const DOWNLOAD_LOG = join(STATE_DIR, 'download.log')
-/** 可选渠道：`latest` 跟随所有构建，`stable` 只接受正式版本号。 */
-const CHANNELS = new Set(['latest', 'stable'])
+/** 可选渠道：`stable` 跟随正式版与上游 rc，`latest` 连 alpha 一起跟。 */
+const CHANNELS = new Set(['stable', 'latest'])
+/**
+ * 默认渠道与官方桌面版一致：stable，且该渠道默认接受预发布（上游的 rc）。
+ * 官方 `selectUpdateChannel()` 对 stable 同样设 `allowPrerelease = true`，
+ * 只是不允许降级。
+ */
+const DEFAULT_CHANNEL = 'stable'
 /** 一次下载最多尝试几次；每次都从已落盘的字节继续，不会从头再来。 */
 const DOWNLOAD_ATTEMPTS = 6
 /** 相邻两次尝试的退避基数，第 n 次等 n 倍。 */
@@ -82,7 +88,7 @@ const EMPTY_CHECK = {
   shaUrl: null,
   size: null,
   source: null,
-  channel: 'latest',
+  channel: DEFAULT_CHANNEL,
   checkedAt: null,
   error: null,
   checking: false,
@@ -99,7 +105,7 @@ let install = { phase: 'idle', version: null, startedAt: null, error: null }
 
 let check = { ...EMPTY_CHECK }
 /** 用户选择的更新渠道；持久化在 `config.json`。 */
-let settings = { channel: 'latest' }
+let settings = { channel: DEFAULT_CHANNEL }
 let checkTask = null
 let downloadTask = null
 let downloadAbort = null
@@ -544,7 +550,9 @@ async function fetchReleases() {
 
 /**
  * API 不可用时的兜底：`releases/latest/download/version.txt`。
- * @param {string} channel - `latest` 或 `stable`；正式渠道遇到预发布版本时返回 null。
+ * 静态入口只有最新一版，无法越过 alpha 去翻更早的 rc，所以 stable 渠道
+ * 遇到不符合渠道的版本时只能返回 null（界面显示「正式版暂无发布」）。
+ * @param {string} channel - `stable` 或 `latest`。
  * @returns {Promise<object | null>} 规范化后的发布信息。
  */
 async function latestFromStatic(channel) {
@@ -555,7 +563,7 @@ async function latestFromStatic(channel) {
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   const version = (await response.text()).trim()
   if (!/^\d/.test(version)) throw new Error('version.txt 内容异常')
-  if (channel === 'stable' && version.includes('-')) return null
+  if (!matchesChannel(version, channel)) return null
   return {
     version,
     tag: `${RELEASE_VERSION_PREFIX}${version}`,
@@ -568,9 +576,21 @@ async function latestFromStatic(channel) {
   }
 }
 
-/** 发布是否符合当前渠道：正式渠道只收不带预发布后缀的版本号。 */
-function matchesChannel(version, channel) {
-  return channel !== 'stable' || !String(version).includes('-')
+/**
+ * 发布是否符合当前渠道。
+ * - `stable`（正式版）：正式版本号，或上游 rc 预发布（`x.y.z-rc.N`）；
+ *   alpha / beta 等其它预发布不收。官方 stable 渠道同样接受预发布，默认渠道
+ *   对齐官方策略。
+ * - `latest`（最新构建）：所有构建，含 alpha。
+ * @param {string} version - 版本号，允许前缀 v。
+ * @param {string} channel - 渠道 id。
+ * @returns {boolean} 符合时为 true。
+ */
+export function matchesChannel(version, channel) {
+  if (channel !== 'stable') return true
+  const { pre } = parseVersion(version)
+  if (pre.length === 0) return true
+  return pre.length === 2 && pre[0] === 'rc' && /^\d+$/.test(pre[1])
 }
 
 /** 执行一次远端检查（60 秒内的结果直接复用）。 */

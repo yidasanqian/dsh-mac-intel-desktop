@@ -6,7 +6,7 @@ DSH 桌面版插件，给 [dsh-mac-intel-desktop](https://github.com/yidasanqian
 
 在 **设置 → 通用** 里新增一行「更新渠道 · Mac Intel」：
 
-- 默认跟随本仓库（`yidasanqian/dsh-mac-intel-desktop`）的最新 Release，包含上游 `rc` / `alpha` 预发布；行内下拉可切到「仅正式版」，只接受不带预发布后缀的版本（当前上游还没发正式版，会显示「正式版暂无发布」）
+- 默认渠道是「正式版（含 rc）」：跟随上游正式版本号与 `-rc.N` 预发布，对齐官方桌面版的更新策略（官方 `stable` 渠道同样 `allowPrerelease = true`，只禁止降级）；行内下拉可切到「最新构建（含 alpha）」，连 `alpha` 预发布一起收。当前上游还没发无后缀正式版，所以正式版渠道实际跟的是最新的 `rc`
 - 「检查更新」把最新版本和 `/Applications/DeepSeek Harness.app` 的 `CFBundleShortVersionString` 比对
 - 「下载更新」把 dmg 流式下载到 `~/.dsh/dsh-mac-intel-update/downloads/`，并按 Release 的 `SHA256SUMS.txt` 校验。下载**支持断点续传**：断流、空闲超时、5xx 会自动重试，每次都从已落盘的字节继续；重试上限 6 次，仍失败会保留 `.part`，再点一次就接着下（有残留时按钮显示「继续下载」）
 - 下载失败时界面会给出原因（含底层 socket 错误，例如 `terminated / UND_ERR_SOCKET: other side closed`）和已保留的字节数，并多出「手动下载」按钮，用系统浏览器打开该 Release 页自行下载
