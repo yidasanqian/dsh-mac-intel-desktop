@@ -37,7 +37,7 @@ DSH 桌面版插件，给 [dsh-mac-intel-desktop](https://github.com/yidasanqian
 
 - 四个路由只接受本机页面转发来的请求（回环 TCP 对端、回环 Host、无代理头、`sec-fetch-site` 为空或 `same-origin`）
 - 真正写 `/Applications` 前一定有 macOS 管理员授权弹窗，插件不绕过系统确认
-- 检查走公开的 GitHub API，不发送任何本机信息
+- 检查走公开的 GitHub API（不可用时退回 `releases.atom`），不发送任何本机信息
 - 插件停用或删除后，官方「更新渠道」那一行保持原样，脚本和 LaunchAgent 不受影响
 
 ## 卸载

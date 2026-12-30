@@ -86,6 +86,7 @@ jobs:
           node plugin/test/channel.test.mjs
           node plugin/test/download.test.mjs
           node plugin/test/installer.test.mjs
+          node plugin/test/static.test.mjs
           node plugin/test/version.test.mjs
 
       - name: 写回版本号并打包

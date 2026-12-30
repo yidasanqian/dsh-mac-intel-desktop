@@ -12,7 +12,8 @@ set -euo pipefail
 REPO="yidasanqian/dsh-mac-intel-desktop"
 APP_NAME="DeepSeek Harness"
 APP_PATH="/Applications/${APP_NAME}.app"
-BASE="https://github.com/${REPO}/releases/latest/download"
+FEED_URL="${DSH_MAC_INTEL_FEED_URL:-https://github.com/${REPO}/releases.atom}"
+RELEASE_BASE="${DSH_MAC_INTEL_RELEASE_BASE:-https://github.com/${REPO}/releases/download}"
 ASSET="dsh-mac-intel-latest.dmg"
 STATE_DIR="${HOME}/.dsh-mac-intel-desktop"
 STATE_FILE="${STATE_DIR}/state.env"
@@ -44,13 +45,67 @@ local_version() {
 
 remote_version() {
   local raw
-  raw="$(curl -fsSL --max-time 20 "${BASE}/version.txt" 2>/dev/null)" || return 1
-  printf '%s' "$raw" | tr -d '[:space:]'
+  raw="$(curl -fsSL --max-time 20 -H 'Accept: application/atom+xml' "$FEED_URL" 2>/dev/null)" || return 1
+  # 从 atom feed 里解析所有 intel-v* tag，按 semver 取最高版本；不依赖发布时间顺序
+  printf '%s\n' "$raw" | LC_ALL=C awk '
+    function cmp_num(x, y) {
+      x += 0; y += 0
+      return x < y ? -1 : (x > y ? 1 : 0)
+    }
+    function version_cmp(a, b,   ac, bc, apre, bpre, ap, bp, an, bn, i, n, x, y, nx, ny, c) {
+      ac = a; apre = ""
+      if (index(ac, "-") > 0) {
+        apre = substr(ac, index(ac, "-") + 1)
+        ac = substr(ac, 1, index(ac, "-") - 1)
+      }
+      bc = b; bpre = ""
+      if (index(bc, "-") > 0) {
+        bpre = substr(bc, index(bc, "-") + 1)
+        bc = substr(bc, 1, index(bc, "-") - 1)
+      }
+      split(ac, ap, "."); split(bc, bp, ".")
+      for (i = 1; i <= 3; i++) {
+        c = cmp_num(ap[i], bp[i])
+        if (c != 0) return c
+      }
+      if (apre == "" && bpre == "") return 0
+      if (apre == "") return 1
+      if (bpre == "") return -1
+      an = split(apre, ap, "."); bn = split(bpre, bp, ".")
+      n = an > bn ? an : bn
+      for (i = 1; i <= n; i++) {
+        if (i > an) return -1
+        if (i > bn) return 1
+        x = ap[i]; y = bp[i]
+        nx = (x ~ /^[0-9]+$/); ny = (y ~ /^[0-9]+$/)
+        if (nx && ny) {
+          c = cmp_num(x, y)
+          if (c != 0) return c
+          continue
+        }
+        if (nx) return -1
+        if (ny) return 1
+        if (x != y) return x < y ? -1 : 1
+      }
+      return 0
+    }
+    /<link/ {
+      line = $0
+      while (match(line, /releases\/tag\/intel-v[^"<> ]+/)) {
+        tag = substr(line, RSTART, RLENGTH)
+        sub("^releases/tag/intel-v", "", tag)
+        line = substr(line, RSTART + RLENGTH)
+        if (tag ~ /^[0-9]+\.[0-9]+\.[0-9]+/ && (best == "" || version_cmp(tag, best) > 0)) best = tag
+      }
+    }
+    END { if (best != "") print best }
+  '
 }
 
 LOCAL_VER="$(local_version)"
-REMOTE_VER="$(remote_version)" || die "取不到远端版本号：网络不通，或该 Release 尚未发布（${BASE}/version.txt）"
-[ -n "$REMOTE_VER" ] || die "远端版本号为空"
+REMOTE_VER="$(remote_version)" || REMOTE_VER=""
+[ -n "$REMOTE_VER" ] || die "取不到远端版本号：网络不通，或仓库里还没有 intel-v* Release（${FEED_URL}）"
+RELEASE_URL="${RELEASE_BASE}/intel-v${REMOTE_VER}"
 
 # 记录一次检查时间，供 watch 脚本判断
 printf 'last_check=%s\nremote=%s\nlocal=%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$REMOTE_VER" "$LOCAL_VER" > "$STATE_FILE"
@@ -87,10 +142,10 @@ cleanup() {
 trap cleanup EXIT
 
 log '下载 dmg…'
-curl -fL --progress-bar --max-time 1800 -o "$DMG" "${BASE}/${ASSET}" || die '下载失败'
+curl -fL --progress-bar --max-time 1800 -o "$DMG" "${RELEASE_URL}/${ASSET}" || die '下载失败'
 
 log '校验 SHA256…'
-if curl -fsSL --max-time 20 -o "${WORK}/SHA256SUMS.txt" "${BASE}/SHA256SUMS.txt"; then
+if curl -fsSL --max-time 20 -o "${WORK}/SHA256SUMS.txt" "${RELEASE_URL}/SHA256SUMS.txt"; then
   # 按哈希比对，不依赖文件名
   expected="$(awk 'length($1) == 64 { print $1; exit }' "${WORK}/SHA256SUMS.txt")"
   actual="$(shasum -a 256 "$DMG" | awk '{ print $1 }')"

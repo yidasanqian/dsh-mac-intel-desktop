@@ -9,7 +9,7 @@
  * 流程：
  *   1. 检查：GitHub Releases API 取最新的 `intel-v*` Release，和
  *      `/Applications/DeepSeek Harness.app` 的 CFBundleShortVersionString 比对；
- *      API 不可用时退回 `releases/latest/download/version.txt`。
+ *      API 不可用时退回 `releases.atom`，同样按渠道与版本号选最高版本。
  *   2. 下载：流式写入 `~/.dsh/dsh-mac-intel-update/downloads/`，按
  *      SHA256SUMS.txt 校验（按哈希比对，不依赖文件名）。断流/超时/5xx 用
  *      Range 从已落盘的字节续传重试，失败保留 `.part` 供下次继续；每次尝试
@@ -43,7 +43,7 @@ const APP_NAME = 'DeepSeek Harness'
 const APP_PATH = `/Applications/${APP_NAME}.app`
 const RELEASE_VERSION_PREFIX = 'intel-v'
 const DMG_NAME = 'dsh-mac-intel-latest.dmg'
-const LATEST_BASE = `https://github.com/${REPO}/releases/latest/download`
+const ATOM_RELEASES = `https://github.com/${REPO}/releases.atom`
 const API_RELEASES = `https://api.github.com/repos/${REPO}/releases?per_page=10`
 const UA = `dsh-mac-intel-update/${JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version}`
 
@@ -549,31 +549,54 @@ async function fetchReleases() {
 }
 
 /**
- * API 不可用时的兜底：`releases/latest/download/version.txt`。
- * 静态入口只有最新一版，无法越过 alpha 去翻更早的 rc，所以 stable 渠道
- * 遇到不符合渠道的版本时只能返回 null（界面显示「正式版暂无发布」）。
+ * 从 `releases.atom` 解析所有 `intel-v*` Release（含预发布）。
+ * @param {string} xml - atom feed 文本。
+ * @returns {object[]} 规范化后的发布信息列表。
+ */
+export function releasesFromAtom(xml) {
+  const releases = []
+  for (const block of String(xml ?? '').split('<entry').slice(1)) {
+    const href = /<link\b[^>]*\bhref="([^"]+\/releases\/tag\/[^"]+)"/.exec(block)?.[1]
+    if (href === undefined) continue
+    const tag = href.slice(href.lastIndexOf('/') + 1)
+    if (!tag.startsWith(RELEASE_VERSION_PREFIX)) continue
+    const version = tag.slice(RELEASE_VERSION_PREFIX.length)
+    if (version === '') continue
+    const updated = /<updated>([^<]+)<\/updated>/.exec(block)?.[1]
+    releases.push({
+      version,
+      tag,
+      publishedAt: updated ?? null,
+      url: href,
+      assetUrl: `https://github.com/${REPO}/releases/download/${tag}/${DMG_NAME}`,
+      shaUrl: `https://github.com/${REPO}/releases/download/${tag}/SHA256SUMS.txt`,
+      size: null,
+      source: 'static',
+    })
+  }
+  return releases
+}
+
+/**
+ * API 不可用时的兜底：`releases.atom`。
+ * feed 里所有 `intel-v*`（含预发布）都解析出来，再按渠道过滤、按版本号取最高，
+ * 语义与 API 路径一致；下载走带 tag 的版本化地址，不经过 `/releases/latest`。
  * @param {string} channel - `stable` 或 `latest`。
- * @returns {Promise<object | null>} 规范化后的发布信息。
+ * @returns {Promise<object | null>} 规范化后的发布信息；渠道无匹配时为 null。
  */
 async function latestFromStatic(channel) {
-  const response = await fetch(`${LATEST_BASE}/version.txt`, {
-    headers: { 'user-agent': UA, accept: 'text/plain' },
+  const response = await fetch(ATOM_RELEASES, {
+    headers: { 'user-agent': UA, accept: 'application/atom+xml' },
     signal: AbortSignal.timeout(15_000),
   })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  const version = (await response.text()).trim()
-  if (!/^\d/.test(version)) throw new Error('version.txt 内容异常')
-  if (!matchesChannel(version, channel)) return null
-  return {
-    version,
-    tag: `${RELEASE_VERSION_PREFIX}${version}`,
-    publishedAt: null,
-    url: `https://github.com/${REPO}/releases/latest`,
-    assetUrl: `${LATEST_BASE}/${DMG_NAME}`,
-    shaUrl: `${LATEST_BASE}/SHA256SUMS.txt`,
-    size: null,
-    source: 'static',
+  if (!response.ok) throw new Error(`releases.atom HTTP ${response.status}`)
+  const releases = releasesFromAtom(await response.text())
+  let release = null
+  for (const candidate of releases) {
+    if (!matchesChannel(candidate.version, channel)) continue
+    if (release === null || compareVersions(candidate.version, release.version) > 0) release = candidate
   }
+  return release
 }
 
 /**

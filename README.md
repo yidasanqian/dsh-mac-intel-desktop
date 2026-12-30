@@ -31,7 +31,7 @@ sudo xattr -dr com.apple.quarantine "/Applications/DeepSeek Harness.app"
 
 不走市场也行：DSH → 插件 → 添加插件 里输入 `github:yidasanqian/dsh-mac-intel-desktop#path:/plugin`，或选本地 [`plugin/`](plugin/) 目录。
 
-**脚本。** 读最新 Release 的 `version.txt`，和 app 的 `CFBundleShortVersionString` 比对，有差异就下载、校验 SHA256、挂载、退出 app、替换 bundle、清 quarantine：
+**脚本。** 读 `releases.atom` 里所有 `intel-v*` Release，按版本号取最高，和 app 的 `CFBundleShortVersionString` 比对，有差异就下载、校验 SHA256、挂载、退出 app、替换 bundle、清 quarantine：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/yidasanqian/dsh-mac-intel-desktop/main/updater/dsh-mac-intel-update.sh -o /tmp/dsh-mac-intel-update.sh

@@ -31,7 +31,7 @@ Check, download, verify and install all happen in that row; installing asks for 
 
 No market? Enter `github:yidasanqian/dsh-mac-intel-desktop#path:/plugin` in DSH → Plugins → Add plugin, or pick the local [`plugin/`](plugin/) directory.
 
-**Script.** Reads `version.txt` from the latest release, compares it with the app's `CFBundleShortVersionString`, and on mismatch downloads, verifies SHA256, mounts, quits the app, swaps the bundle and clears quarantine:
+**Script.** Reads every `intel-v*` release from `releases.atom`, picks the highest version, compares it with the app's `CFBundleShortVersionString`, and on mismatch downloads, verifies SHA256, mounts, quits the app, swaps the bundle and clears quarantine:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/yidasanqian/dsh-mac-intel-desktop/main/updater/dsh-mac-intel-update.sh -o /tmp/dsh-mac-intel-update.sh
